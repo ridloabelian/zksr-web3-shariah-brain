@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -70,9 +71,11 @@ def _safe_int(val: Any) -> int:
                 return _safe_int(val[key])
         return 0
     try:
-        parsed = int(float(str(val).replace(",", "").strip()))
-        return max(0, parsed)
-    except (ValueError, TypeError):
+        parsed_f = float(str(val).replace(",", "").strip())
+        if not math.isfinite(parsed_f):
+            return 0
+        return max(0, int(parsed_f))
+    except (ValueError, TypeError, OverflowError):
         return 0
 
 

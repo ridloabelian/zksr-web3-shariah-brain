@@ -371,7 +371,8 @@ def _render_portal_html(
           const domBadges = (c.domains || []).map(d => `<span class="badge ok">${{esc(d)}}</span>`).join("");
           const flagBadges = (c.shariah_flags || []).map(f => `<span class="badge warn">${{esc(f)}}</span>`).join("");
           const bullets = (c.key_takeaways || []).map(b => `<li>${{esc(b)}}</li>`).join("");
-          const links = (c.source_urls || []).slice(0, 3).map((u, i) => `<a href="${{esc(u)}}" target="_blank" rel="noopener">Source #${{i+1}}</a>`).join(" · ");
+          const safeUrls = (c.source_urls || []).filter(u => /^https?:\\/\\//i.test(String(u || "")));
+          const links = safeUrls.slice(0, 3).map((u, i) => `<a href="${{esc(u)}}" target="_blank" rel="noopener">Source #${{i+1}}</a>`).join(" · ");
           return `
             <article class="card">
               <div class="meta">${{esc(c.card_id)}} · ${{esc((c.published_at || "").slice(0, 10))}} · Signal: ${{Number(c.signal_score || 0).toFixed(1)}}/100</div>

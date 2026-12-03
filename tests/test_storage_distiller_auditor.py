@@ -12,7 +12,7 @@ from zksr_brain.classifier import classify_all_threads, reconstruct_threads
 from zksr_brain.distiller import distill_bundles, write_playbook_artifacts
 from zksr_brain.models import PlaybookCard, load_persona_config
 from zksr_brain.parsers import load_raw_directory
-from zksr_brain.storage import build_sqlite_index, sanitize_fts5_query, search_brain
+from zksr_brain.storage import build_sqlite_index, safe_finite_float, sanitize_fts5_query, search_brain
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -182,6 +182,104 @@ class TestStorageDistillerAuditor(unittest.TestCase):
             )
             self.assertEqual(rep_empty.evidence_status, "no_ingested_cards_yet")
             self.assertNotEqual(rep_empty.verdict, "FAIL_SHARIAH")
+
+    def test_hyphenated_negation_non_finite_and_post_filter_gt25_cards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. Hyphenated negation guard ("zero-riba", "tanpa leverage", "no-leverage")
+            rep_neg = audit_opportunity(
+                "Spot DEX LP fee ujrah zero-riba dan no-leverage pada pasangan USDC/PAXG audited multisig, hitung gas & slippage, wallet terpisah, 5% modal dingin",
+                db_path=root / "missing.sqlite",
+                cards_json=root / "missing.json",
+            )
+            neg_rules = {r.rule_id: r for r in rep_neg.rules}
+            self.assertEqual(neg_rules["SH-01"].status, "PASS")
+            self.assertEqual(neg_rules["SH-02"].status, "PASS")
+            self.assertNotEqual(rep_neg.verdict, "FAIL_SHARIAH")
+
+            # 2. RK-03 matched_terms reports actual oversized % and catches non-finite %
+            rep_pct = audit_opportunity(
+                "Spot DEX ujrah USDC/PAXG alokasi 25% modal dingin",
+                db_path=root / "missing.sqlite",
+                cards_json=root / "missing.json",
+            )
+            rk03_pct = {r.rule_id: r for r in rep_pct.rules}["RK-03"]
+            self.assertEqual(rk03_pct.status, "FAIL")
+            self.assertEqual(rk03_pct.matched_terms, ["25%"])
+
+            rep_inf_pct = audit_opportunity(
+                f"Spot DEX ujrah USDC/PAXG alokasi {'9' * 400}% modal dingin",
+                db_path=root / "missing.sqlite",
+                cards_json=root / "missing.json",
+            )
+            rk03_inf = {r.rule_id: r for r in rep_inf_pct.rules}["RK-03"]
+            self.assertEqual(rk03_inf.status, "FAIL")
+            self.assertIn("non-finite%", rk03_inf.matched_terms)
+
+            # 3. safe_finite_float validates None vs explicit NaN/Inf
+            self.assertEqual(safe_finite_float(None), 0.0)
+            with self.assertRaises(ValueError):
+                safe_finite_float("nan")
+            with self.assertRaises(ValueError):
+                safe_finite_float(float("inf"))
+
+            # 4. >25-card FTS5 post-filtering + no silent fallback across active DB
+            cards: list[PlaybookCard] = []
+            for i in range(1, 31):
+                is_clean_target = i >= 28
+                cards.append(
+                    PlaybookCard(
+                        card_id=f"PLAY-{i:03d}",
+                        title=f"Arbitrage liquidity routing note {i}",
+                        conversation_id=str(i),
+                        published_at="2026-11-15",
+                        domains=["arbitrage-execution"] if is_clean_target else ["shariah-screening"],
+                        summary="Spot arbitrage routing gas slippage ujrah",
+                        key_takeaways=["Spot execution check"],
+                        short_excerpt="Spot arbitrage routing gas slippage",
+                        shariah_flags=[] if is_clean_target else ["REVIEW_SHARIAH_LEVERAGE_DERIVATIVES"],
+                        shariah_guidance="OK" if is_clean_target else "Review",
+                        external_qa_prompts=[],
+                        source_urls=[f"https://x.com/sample_web3_builder/status/{i}"],
+                        signal_score=90.0 - i,
+                    )
+                )
+            db_path = root / "brain.sqlite"
+            cards_json = root / "cards.json"
+            cards_json.write_text(
+                json.dumps(
+                    {
+                        "cards": [
+                            {
+                                **cards[-1].to_dict(),
+                                "title": "ONLY_IN_JSON_SENTINEL",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            build_sqlite_index(db_path, [], cards)
+
+            # Must find cards 28..30 even though cards 1..27 rank ahead in raw FTS!
+            filtered = search_brain(
+                "arbitrage routing",
+                db_path=db_path,
+                cards_json=cards_json,
+                domain="arbitrage-execution",
+                exclude_shariah_flags=True,
+                limit=5,
+            )
+            self.assertEqual([h["card_id"] for h in filtered], ["PLAY-028", "PLAY-029", "PLAY-030"])
+
+            # When active FTS5 DB exists and returns 0 hits, must NOT fall back to stale cards.json
+            no_silent_fb = search_brain(
+                "ONLY_IN_JSON_SENTINEL",
+                db_path=db_path,
+                cards_json=cards_json,
+                limit=5,
+            )
+            self.assertEqual(no_silent_fb, [])
 
 
 if __name__ == "__main__":

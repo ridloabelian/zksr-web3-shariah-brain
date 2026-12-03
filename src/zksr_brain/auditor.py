@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Optional
@@ -11,7 +12,7 @@ from zksr_brain.models import AuditReport, AuditRuleResult
 from zksr_brain.storage import search_brain
 
 _NEGATION_RE = re.compile(
-    r"(?:\btanpa\b|\bno\b|\bzero\b|\bnon[-\s]|\bbukan\b|\bbebas\b|\banti[-\s]|\bhindari\b|\bavoid\b|\bexclude\b)\s*$",
+    r"(?:\btanpa|\bno|\bzero|\bnon|\bbukan|\bbebas|\banti|\bhindari|\bavoid|\bexclude)[-\s]+$",
     re.IGNORECASE,
 )
 
@@ -334,22 +335,30 @@ def audit_opportunity(
 
     # RK-03: Position Sizing & Capital Preservation
     reckless_size = _has_any(text, [r"\ball[-\s]?in\b", r"\buang\s+panas\b", r"\bhot\s+money\b", r"\bpinjol\b"])
-    pct_values = [float(m.group(1)) for m in _HIGH_ALLOC_PCT_RE.finditer(text)]
-    oversized_pcts = [p for p in pct_values if p > 10.0]
+    raw_pcts = [float(m.group(1)) for m in _HIGH_ALLOC_PCT_RE.finditer(text)]
+    non_finite_pcts = [p for p in raw_pcts if not math.isfinite(p)]
+    oversized_pcts = [p for p in raw_pcts if math.isfinite(p) and p > 10.0]
     safe_size = _has_any(text, [r"\bmodal\s+dingin\b", r"\bcold\s+money\b", r"\bsizing\b", r"\bstop\s+loss\b", r"\brisk\s+cap\b"])
-    bounded_pcts = [p for p in pct_values if 0.0 < p <= 10.0]
+    bounded_pcts = [p for p in raw_pcts if math.isfinite(p) and 0.0 < p <= 10.0]
 
-    if reckless_size or oversized_pcts:
+    if reckless_size or oversized_pcts or non_finite_pcts:
         rk03_status = "FAIL"
         rk03_reason = (
-            "Violates position sizing / cold-money rule (all-in, hot money, or >10% single allocation)."
+            "Violates position sizing / cold-money rule (all-in, hot money, non-finite %, or >10% single allocation)."
+        )
+        rk03_terms = (
+            list(reckless_size)
+            + [f"{p:g}%" for p in oversized_pcts]
+            + (["non-finite%"] if non_finite_pcts else [])
         )
     elif safe_size or bounded_pcts:
         rk03_status = "PASS"
         rk03_reason = "Cold-money and <=10% position sizing discipline stated."
+        rk03_terms = list(safe_size) + [f"{p:g}%" for p in bounded_pcts]
     else:
         rk03_status = "CAUTION"
         rk03_reason = "State explicit % portfolio allocation (<=10%) and cold-money boundary."
+        rk03_terms = []
     rules.append(
         AuditRuleResult(
             rule_id="RK-03",
@@ -358,7 +367,7 @@ def audit_opportunity(
             status=rk03_status,
             severity="RISK",
             reason=rk03_reason,
-            matched_terms=reckless_size or safe_size,
+            matched_terms=rk03_terms,
         )
     )
 

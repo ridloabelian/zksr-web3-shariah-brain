@@ -10,9 +10,16 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
-from zksr_brain.models import PlaybookCard, ThreadBundle
+from zksr_brain.models import PlaybookCard, ThreadBundle, ensure_finite
 
 _TOKEN_RE = re.compile(r"[0-9A-Za-z_\u00C0-\u024F\u0600-\u06FF]+")
+
+
+def safe_finite_float(val: Any, *, name: str = "score", default: float = 0.0) -> float:
+    """Parse optional float and enforce finiteness, rejecting explicit NaN/Inf values."""
+    if val is None or val == "":
+        return ensure_finite(default, name)
+    return ensure_finite(float(val), name)
 
 
 def tokenize_text(text: str) -> list[str]:
@@ -217,6 +224,22 @@ def build_sqlite_index(
         con.close()
 
 
+def _sqlite_fts_available(db_path: Optional[Path]) -> bool:
+    """Return True if `db_path` exists and exposes a `cards_fts` FTS5 table."""
+    if db_path is None or not db_path.exists():
+        return False
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        has_fts = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cards_fts'"
+        ).fetchone()
+        return has_fts is not None
+    except sqlite3.Error:
+        return False
+    finally:
+        con.close()
+
+
 def _query_sqlite_fts(
     db_path: Path,
     query: str,
@@ -225,7 +248,7 @@ def _query_sqlite_fts(
     exclude_shariah_flags: bool,
     limit: int,
 ) -> list[dict[str, Any]]:
-    """Query SQLite FTS5 using sanitized AND-then-OR match queries."""
+    """Query SQLite FTS5 using sanitized AND-then-OR match queries without premature LIMIT truncation."""
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         cur = con.cursor()
@@ -235,12 +258,12 @@ def _query_sqlite_fts(
         if not has_fts:
             return []
 
+        has_post_filter = bool(domain or exclude_shariah_flags)
         for use_or in (False, True):
             fts_q = sanitize_fts5_query(query, use_or=use_or)
             if not fts_q:
                 return []
-            rows = cur.execute(
-                """
+            base_sql = """
                 SELECT p.card_id, p.title, p.published_at, p.domains_json, p.summary,
                        p.key_takeaways_json, p.short_excerpt, p.shariah_flags_json,
                        p.shariah_guidance, p.source_urls_json, p.signal_score,
@@ -249,10 +272,11 @@ def _query_sqlite_fts(
                 JOIN playbook_cards p ON cards_fts.card_id = p.card_id
                 WHERE cards_fts MATCH ?
                 ORDER BY rank_score ASC, p.signal_score DESC
-                LIMIT ?
-                """,
-                (fts_q, max(limit * 4, 25)),
-            ).fetchall()
+            """
+            if has_post_filter:
+                rows = cur.execute(base_sql, (fts_q,)).fetchall()
+            else:
+                rows = cur.execute(base_sql + " LIMIT ?", (fts_q, limit)).fetchall()
 
             results: list[dict[str, Any]] = []
             for row in rows:
@@ -262,6 +286,8 @@ def _query_sqlite_fts(
                     continue
                 if exclude_shariah_flags and flags:
                     continue
+                signal_score = safe_finite_float(row[10], name="signal_score")
+                rank_score = safe_finite_float(row[11], name="bm25_rank")
                 results.append(
                     {
                         "card_id": row[0],
@@ -274,8 +300,8 @@ def _query_sqlite_fts(
                         "shariah_flags": flags,
                         "shariah_guidance": row[8],
                         "source_urls": json.loads(row[9]),
-                        "signal_score": float(row[10]),
-                        "score": round(-float(row[11]), 4),
+                        "signal_score": signal_score,
+                        "score": round(-rank_score, 4),
                         "backend": "sqlite-fts5",
                     }
                 )
@@ -365,7 +391,12 @@ def _bm25_fallback(
         if score > 0.0:
             scored.append((round(score, 4), card))
 
-    scored.sort(key=lambda pair: (-pair[0], -float(pair[1].get("signal_score", 0.0))))
+    scored.sort(
+        key=lambda pair: (
+            -pair[0],
+            -safe_finite_float(pair[1].get("signal_score"), name="signal_score"),
+        )
+    )
     results: list[dict[str, Any]] = []
     for score, card in scored[:limit]:
         results.append(
@@ -380,8 +411,8 @@ def _bm25_fallback(
                 "shariah_flags": card.get("shariah_flags") or [],
                 "shariah_guidance": card.get("shariah_guidance"),
                 "source_urls": card.get("source_urls") or [],
-                "signal_score": float(card.get("signal_score", 0.0)),
-                "score": score,
+                "signal_score": safe_finite_float(card.get("signal_score"), name="signal_score"),
+                "score": safe_finite_float(score, name="bm25_score"),
                 "backend": "okapi-bm25-fallback",
             }
         )
@@ -397,17 +428,16 @@ def search_brain(
     exclude_shariah_flags: bool = False,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """Search PlaybookCards via local SQLite FTS5 or fallback Okapi BM25 over `cards.json`."""
-    if db_path is not None and db_path.exists():
-        hits = _query_sqlite_fts(
+    """Search PlaybookCards via SQLite FTS5 when present, or Okapi BM25 over `cards.json` when no FTS DB exists."""
+    if _sqlite_fts_available(db_path):
+        assert db_path is not None
+        return _query_sqlite_fts(
             db_path,
             query,
             domain=domain,
             exclude_shariah_flags=exclude_shariah_flags,
             limit=limit,
         )
-        if hits:
-            return hits
     if cards_json is not None and cards_json.exists():
         return _bm25_fallback(
             cards_json,

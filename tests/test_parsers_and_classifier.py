@@ -90,6 +90,28 @@ class TestParsersAndClassifier(unittest.TestCase):
         self.assertEqual(deduped[0].likes, 42)
         self.assertIn("spot arbitrage", deduped[0].text)
 
+    def test_non_finite_and_overflow_metrics_safe(self) -> None:
+        records = parse_generic_records(
+            [
+                {
+                    "id": "777777777777",
+                    "url": "https://x.com/sample_web3_builder/status/777777777777",
+                    "author": "sample_web3_builder",
+                    "text": "Spot DEX ujrah guide",
+                    "likes": "inf",
+                    "retweets": "-inf",
+                    "replies": "nan",
+                    "views": "9" * 400,
+                }
+            ],
+            self.core_handle,
+        )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].likes, 0)
+        self.assertEqual(records[0].retweets, 0)
+        self.assertEqual(records[0].replies, 0)
+        self.assertEqual(records[0].views, 0)
+
     def test_load_raw_directory_reconstruct_and_classify_threads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             raw_dir = Path(tmp) / "raw"

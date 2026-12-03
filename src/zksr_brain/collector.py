@@ -140,6 +140,7 @@ def _load_checkpoint(path: Path) -> dict[str, Any]:
         "completed_timeline": False,
         "completed_windows": [],
         "fetched_thread_ids": [],
+        "pending_thread_ids": [],
         "seen_tweet_ids": [],
         "last_error": None,
     }
@@ -232,11 +233,24 @@ def collect_with_agent_reach(
     seen_ids = set(state.get("seen_tweet_ids", []))
     completed_windows = set(state.get("completed_windows", []))
     fetched_threads = set(state.get("fetched_thread_ids", []))
+    pending_threads = list(dict.fromkeys(state.get("pending_thread_ids", [])))
 
     tweets_jsonl = raw_dir / "agent_reach_tweets.jsonl"
     threads_jsonl = raw_dir / "agent_reach_threads.jsonl"
     collected_records = []
     requests_made = 0
+
+    def _record_candidates(recs: list[Any]) -> None:
+        for rec in recs:
+            seen_ids.add(rec.tweet_id)
+            if (
+                rec.is_core_author
+                and not rec.is_retweet
+                and rec.tweet_id not in fetched_threads
+                and rec.tweet_id not in pending_threads
+                and (rec.replies > 0 or len(rec.text) >= 80)
+            ):
+                pending_threads.append(rec.tweet_id)
 
     def _polite_wait() -> None:
         if requests_made > 0 and delay_seconds > 0:
@@ -246,6 +260,7 @@ def collect_with_agent_reach(
         state["seen_tweet_ids"] = sorted(seen_ids)
         state["completed_windows"] = sorted(completed_windows)
         state["fetched_thread_ids"] = sorted(fetched_threads)
+        state["pending_thread_ids"] = [tid for tid in pending_threads if tid not in fetched_threads]
         state["last_error"] = {"stage": stage, "exit_code": exit_code, **err}
         _save_checkpoint(checkpoint_path, state)
         return {
@@ -267,11 +282,11 @@ def collect_with_agent_reach(
             return _abort(stop[0], stop[1], "timeline")
         _append_jsonl(tweets_jsonl, env)
         recs = parse_agent_reach_envelope(env, clean_handle)
-        for rec in recs:
-            seen_ids.add(rec.tweet_id)
+        _record_candidates(recs)
         collected_records.extend(recs)
         state["completed_timeline"] = True
         state["seen_tweet_ids"] = sorted(seen_ids)
+        state["pending_thread_ids"] = [tid for tid in pending_threads if tid not in fetched_threads]
         state["last_error"] = None
         _save_checkpoint(checkpoint_path, state)
 
@@ -289,27 +304,19 @@ def collect_with_agent_reach(
             return _abort(stop[0], stop[1], f"window:{w_key}")
         _append_jsonl(tweets_jsonl, env)
         recs = parse_agent_reach_envelope(env, clean_handle)
-        for rec in recs:
-            seen_ids.add(rec.tweet_id)
+        _record_candidates(recs)
         collected_records.extend(recs)
         completed_windows.add(w_key)
         state["completed_windows"] = sorted(completed_windows)
         state["seen_tweet_ids"] = sorted(seen_ids)
+        state["pending_thread_ids"] = [tid for tid in pending_threads if tid not in fetched_threads]
         state["last_error"] = None
         _save_checkpoint(checkpoint_path, state)
 
-    # 3. Optional thread + replies sweep
+    # 3. Optional thread + replies sweep (core non-RT author tweets only)
     threads_fetched_now = 0
     if fetch_threads and max_threads > 0:
-        candidate_ids: list[str] = []
-        for rec in collected_records:
-            if rec.is_core_author and not rec.is_retweet and rec.tweet_id not in fetched_threads:
-                if rec.replies > 0 or len(rec.text) >= 80:
-                    candidate_ids.append(rec.tweet_id)
-        # Fallback to any remaining seen IDs from prior runs if none in current batch
-        if not candidate_ids:
-            candidate_ids = [tid for tid in sorted(seen_ids) if tid not in fetched_threads]
-
+        candidate_ids = [tid for tid in pending_threads if tid not in fetched_threads]
         for tid in candidate_ids[:max_threads]:
             _polite_wait()
             env = runner(agent_reach_bin, ["twitter", "thread", tid], 120)
@@ -324,6 +331,7 @@ def collect_with_agent_reach(
             fetched_threads.add(tid)
             threads_fetched_now += 1
             state["fetched_thread_ids"] = sorted(fetched_threads)
+            state["pending_thread_ids"] = [t for t in pending_threads if t not in fetched_threads]
             state["seen_tweet_ids"] = sorted(seen_ids)
             state["last_error"] = None
             _save_checkpoint(checkpoint_path, state)
