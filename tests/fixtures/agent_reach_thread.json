@@ -1,0 +1,58 @@
+{
+  "synthetic_fixture": true,
+  "schema_version": 1,
+  "ok": true,
+  "channel": "twitter",
+  "action": "thread",
+  "backend": "opencli",
+  "meta": {
+    "synthetic_fixture": true,
+    "note": "Synthetic thread fixture with core author self-replies and external community reply."
+  },
+  "error": null,
+  "items": [
+    {
+      "url": "https://x.com/sample_web3_builder/status/1000000000000000002",
+      "author": "sample_web3_builder",
+      "published_at": "2026-11-01T08:02:00Z",
+      "text": "2/ Pastikan smart contract teraudit, ada multisig dan timelock, serta cek tokenomics unlock agar tidak terkena dilusi FDV tinggi.",
+      "raw": {
+        "id_str": "1000000000000000002",
+        "conversation_id_str": "1000000000000000001",
+        "in_reply_to_status_id_str": "1000000000000000001",
+        "in_reply_to_screen_name": "sample_web3_builder",
+        "screen_name": "sample_web3_builder",
+        "like_count": 88,
+        "reply_count": 3
+      }
+    },
+    {
+      "url": "https://x.com/random_community_user/status/1000000000000000003",
+      "author": "random_community_user",
+      "published_at": "2026-11-01T08:10:00Z",
+      "text": "Bang kalau LP fee pool USDC/PAXG impermanent loss dan gas fee-nya dihitung gimana?",
+      "raw": {
+        "id_str": "1000000000000000003",
+        "conversation_id_str": "1000000000000000001",
+        "in_reply_to_status_id_str": "1000000000000000002",
+        "in_reply_to_screen_name": "sample_web3_builder",
+        "screen_name": "random_community_user",
+        "like_count": 9
+      }
+    },
+    {
+      "url": "https://x.com/sample_web3_builder/status/1000000000000000004",
+      "author": "sample_web3_builder",
+      "published_at": "2026-11-01T08:15:00Z",
+      "text": "3/ Hitung fee tier 0.05% atau 0.30% dibandingkan estimasi IL dan biaya gas rebalance, plus selalu revoke approval lama di burner wallet.",
+      "raw": {
+        "id_str": "1000000000000000004",
+        "conversation_id_str": "1000000000000000001",
+        "in_reply_to_status_id_str": "1000000000000000003",
+        "in_reply_to_screen_name": "random_community_user",
+        "screen_name": "sample_web3_builder",
+        "like_count": 76
+      }
+    }
+  ]
+}

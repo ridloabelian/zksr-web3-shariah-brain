@@ -1,0 +1,1 @@
+PYTHONPATH=src python3 -m unittest discover -s tests -v && PYTHONPATH=src python3 -m zksr_brain hygiene-check --repo . && python3 scripts/validate_skills.py

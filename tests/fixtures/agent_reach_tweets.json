@@ -1,0 +1,76 @@
+{
+  "synthetic_fixture": true,
+  "schema_version": 1,
+  "ok": true,
+  "channel": "twitter",
+  "action": "tweets",
+  "backend": "opencli",
+  "meta": {
+    "synthetic_fixture": true,
+    "note": "Synthetic fixture using non-real handle @sample_web3_builder for automated unit testing only."
+  },
+  "error": null,
+  "items": [
+    {
+      "title": null,
+      "url": "https://x.com/sample_web3_builder/status/1000000000000000001?s=46",
+      "author": "sample_web3_builder",
+      "published_at": "2026-11-01T08:00:00Z",
+      "text": "1/ Kerangka screening DeFi halal: hindari riba lending seperti borrow bunga tetap di Aave/Compound, fokus ke spot DEX LP fee ujrah berbasis akad musyarakah dengan aset screened seperti USDC dan PAXG.",
+      "raw": {
+        "id_str": "1000000000000000001",
+        "conversation_id_str": "1000000000000000001",
+        "screen_name": "sample_web3_builder",
+        "like_count": 140,
+        "retweet_count": 28,
+        "reply_count": 12,
+        "view_count": 4800
+      }
+    },
+    {
+      "title": null,
+      "url": "https://twitter.com/sample_web3_builder/status/1000000000000000010?t=abc",
+      "author": "sample_web3_builder",
+      "published_at": "2026-11-02T10:00:00Z",
+      "text": "SOP spot arbitrage di Base vs Arbitrum: wajib hitung net edge setelah gas fee, bridge fee, dan slippage 0.3%. Gunakan isolated wallet dan alokasi maksimal 5% modal dingin.",
+      "raw": {
+        "id": "1000000000000000010",
+        "conversation_id": "1000000000000000010",
+        "user": {
+          "username": "sample_web3_builder"
+        },
+        "likes": 95,
+        "retweets": 14,
+        "replies": 5
+      }
+    },
+    {
+      "title": null,
+      "url": "https://x.com/sample_web3_builder/status/1000000000000000020",
+      "author": "sample_web3_builder",
+      "published_at": "2026-11-03T12:00:00Z",
+      "text": "Pep Guardiola ngobrol sama kursi kosong di stadion Man City semalam bikin ketawa satu tribun Premier League lol",
+      "raw": {
+        "id": "1000000000000000020",
+        "conversation_id": "1000000000000000020",
+        "screen_name": "sample_web3_builder",
+        "likes": 850,
+        "replies": 40
+      }
+    },
+    {
+      "title": null,
+      "url": "https://x.com/sample_web3_builder/status/1000000000000000030",
+      "author": "sample_web3_builder",
+      "published_at": "2026-11-04T15:00:00Z",
+      "text": "Hati-hati masuk perp futures 20x leverage di Hyperliquid atau pinjam USDC dengan bunga di lending pool karena masuk zona leverage derivatives dan riba, wajib dicek audit syariah.",
+      "raw": {
+        "id": "1000000000000000030",
+        "conversation_id": "1000000000000000030",
+        "screen_name": "sample_web3_builder",
+        "likes": 62,
+        "replies": 8
+      }
+    }
+  ]
+}

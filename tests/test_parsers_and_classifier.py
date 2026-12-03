@@ -1,0 +1,133 @@
+"""Tests for multi-source X parsers, thread reconstruction, noise filtering, and Shariah signal scoring."""
+
+from __future__ import annotations
+
+import json
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+from zksr_brain.classifier import classify_all_threads, reconstruct_threads
+from zksr_brain.models import load_persona_config
+from zksr_brain.parsers import (
+    canonicalize_x_url,
+    deduplicate_records,
+    load_raw_directory,
+    parse_agent_reach_envelope,
+    parse_fxtwitter_payload,
+    parse_generic_records,
+)
+
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+
+
+class TestParsersAndClassifier(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cfg = load_persona_config()
+        self.core_handle = "sample_web3_builder"
+
+    def test_canonicalize_url_strips_query_and_normalizes_twitter(self) -> None:
+        self.assertEqual(
+            canonicalize_x_url("https://twitter.com/sample_web3_builder/status/12345?s=46&t=xyz"),
+            "https://x.com/sample_web3_builder/status/12345",
+        )
+        self.assertEqual(
+            canonicalize_x_url("https://x.com/i/status/99999999?s=20", handle="zksrzkshmr"),
+            "https://x.com/zksrzkshmr/status/99999999",
+        )
+
+    def test_parse_agent_reach_and_fxtwitter_article(self) -> None:
+        tweets_doc = json.loads((FIXTURES_DIR / "agent_reach_tweets.json").read_text(encoding="utf-8"))
+        thread_doc = json.loads((FIXTURES_DIR / "agent_reach_thread.json").read_text(encoding="utf-8"))
+        fx_doc = json.loads((FIXTURES_DIR / "fxtwitter_article.json").read_text(encoding="utf-8"))
+
+        recs_a = parse_agent_reach_envelope(tweets_doc, self.core_handle)
+        recs_b = parse_agent_reach_envelope(thread_doc, self.core_handle)
+        rec_fx = parse_fxtwitter_payload(fx_doc, self.core_handle)
+
+        self.assertEqual(len(recs_a), 4)
+        self.assertEqual(len(recs_b), 3)
+        self.assertIsNotNone(rec_fx)
+        assert rec_fx is not None
+        self.assertTrue(rec_fx.has_article)
+        self.assertIn("Playbook Testnet & Airdrop Halal", rec_fx.text)
+        self.assertIn("Wallet Compartmentalization", rec_fx.text)
+
+    def test_parse_x_api_v2_and_apify_and_deduplication(self) -> None:
+        x_api_v2 = {
+            "data": [
+                {
+                    "id": "555555555555",
+                    "conversation_id": "555555555555",
+                    "author_id": "u1",
+                    "created_at": "2026-11-12T00:00:00Z",
+                    "text": "Short preview",
+                    "public_metrics": {"like_count": 2, "retweet_count": 0, "reply_count": 0, "impression_count": 50},
+                }
+            ],
+            "includes": {"users": [{"id": "u1", "username": "sample_web3_builder"}]},
+        }
+        apify_export = [
+            {
+                "id": "555555555555",
+                "conversationId": "555555555555",
+                "url": "https://x.com/sample_web3_builder/status/555555555555",
+                "author": {"userName": "sample_web3_builder"},
+                "createdAt": "2026-11-12T00:00:00Z",
+                "fullText": "Full rich spot arbitrage explanation with gas and slippage math",
+                "likeCount": 42,
+                "retweetCount": 5,
+                "replyCount": 2,
+                "viewCount": 1200,
+            }
+        ]
+        recs = parse_generic_records(x_api_v2, self.core_handle) + parse_generic_records(
+            apify_export, self.core_handle
+        )
+        deduped = deduplicate_records(recs)
+        self.assertEqual(len(deduped), 1)
+        self.assertEqual(deduped[0].likes, 42)
+        self.assertIn("spot arbitrage", deduped[0].text)
+
+    def test_load_raw_directory_reconstruct_and_classify_threads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            raw_dir = Path(tmp) / "raw"
+            raw_dir.mkdir(parents=True)
+            for fname in ("agent_reach_tweets.json", "agent_reach_thread.json", "fxtwitter_article.json"):
+                (raw_dir / fname).write_text((FIXTURES_DIR / fname).read_text(encoding="utf-8"), encoding="utf-8")
+
+            records = load_raw_directory(raw_dir, self.core_handle)
+            self.assertEqual(len(records), 8)
+
+            bundles = classify_all_threads(reconstruct_threads(records, self.core_handle), self.cfg)
+            by_conv = {b.conversation_id: b for b in bundles}
+            self.assertEqual(len(by_conv), 5)
+
+            # Conv ...001 must reconstruct 3 author tweets + 1 isolated external community reply
+            thread_001 = by_conv["1000000000000000001"]
+            self.assertEqual(len(thread_001.author_tweets), 3)
+            self.assertEqual(len(thread_001.external_replies), 1)
+            self.assertEqual(thread_001.external_replies[0].author_handle, "random_community_user")
+            self.assertTrue(thread_001.is_signal)
+            self.assertIn("defi-halal-yield", thread_001.domains)
+            self.assertIn("shariah-screening", thread_001.domains)
+
+            # Conv ...020 is football noise -> filtered
+            noise_020 = by_conv["1000000000000000020"]
+            self.assertFalse(noise_020.is_signal)
+            self.assertIn("SPORTS_OR_OFFTOPIC_NOISE", noise_020.noise_flags)
+
+            # Conv ...030 triggers Shariah review flags
+            flagged_030 = by_conv["1000000000000000030"]
+            self.assertIn("REVIEW_SHARIAH_LEVERAGE_DERIVATIVES", flagged_030.shariah_flags)
+            self.assertIn("REVIEW_SHARIAH_RIBA_LENDING", flagged_030.shariah_flags)
+
+            for bundle in bundles:
+                self.assertTrue(math.isfinite(bundle.signal_score))
+                self.assertGreaterEqual(bundle.signal_score, 0.0)
+                self.assertLessEqual(bundle.signal_score, 100.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

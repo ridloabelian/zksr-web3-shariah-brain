@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>@zksrzkshmr — Distilled Web3 Shariah Second Brain</title>
+  <style>
+    :root {
+      --bg: #0b1116;
+      --panel: #131c24;
+      --border: #233240;
+      --text: #e6edf3;
+      --muted: #93a4b5;
+      --accent: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 18px 64px; }
+    header {
+      border: 1px solid var(--border);
+      background: var(--panel);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.45rem; }
+    .sub { color: var(--muted); font-size: 0.94rem; margin: 0 0 12px; }
+    .stats { display: flex; flex-wrap: wrap; gap: 10px; }
+    .stat {
+      background: #0e161d;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+      align-items: center;
+    }
+    input[type="search"] {
+      flex: 1 1 280px;
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+    }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+    .pill {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    .pill.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+    }
+    .card h2 { margin: 0 0 6px; font-size: 1.05rem; }
+    .meta { color: var(--muted); font-size: 0.82rem; margin-bottom: 8px; }
+    .badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      margin-right: 6px;
+    }
+    .badge.ok { border-color: var(--accent); color: var(--accent); }
+    .badge.warn { border-color: var(--warn); color: var(--warn); }
+    .excerpt {
+      border-left: 3px solid var(--accent);
+      padding-left: 10px;
+      color: #c8d5e1;
+      font-size: 0.9rem;
+      margin: 10px 0;
+    }
+    ul { margin: 8px 0; padding-left: 18px; }
+    a { color: #38bdf8; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .empty {
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      background: #0f171e;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>@zksrzkshmr — Distilled Web3 Shariah Second Brain</h1>
+      <p class="sub">
+        Corpus status: <strong>awaiting_agent_reach_ingest</strong> ·
+        X profile snapshot (2026-12-03): 6,442 tweets ·
+        Public distilled-only edition (no raw tweet dumps).
+      </p>
+      <div class="stats" id="stats-bar"></div>
+    </header>
+
+    <div class="controls">
+      <input type="search" id="search-box" placeholder="Cari playbook, akad, arbitrase, testnet, risiko..." />
+      <label style="font-size:0.88rem;color:var(--muted);">
+        <input type="checkbox" id="hide-flagged" /> Sembunyikan card berisiko Syariah
+      </label>
+    </div>
+    <div class="pills" id="domain-pills"></div>
+    <div id="cards-root"></div>
+  </div>
+
+  <script id="brain-data" type="application/json">{"stats": {"corpus_status": "awaiting_agent_reach_ingest", "total_raw_tweets": 0, "total_bundles": 0, "signal_cards": 0, "noise_filtered": 0, "shariah_flagged_cards": 0, "domain_counts": {"shariah-screening": 0, "defi-halal-yield": 0, "arbitrage-execution": 0, "airdrop-testnet-alpha": 0, "onchain-research-risk": 0, "market-cycle-mindset": 0}}, "persona": {"handle": "zksrzkshmr", "user_id": "981599265918091264", "profile_url": "https://x.com/zksrzkshmr", "snapshot_date": "2026-12-03", "snapshot_tweet_count": 6442}, "domains": {"shariah-screening": "Shariah Screening & Fiqh al-Muamalat", "defi-halal-yield": "DeFi Halal Yield & Liquidity Provision", "arbitrage-execution": "Spot Arbitrage & Execution Microstructure", "airdrop-testnet-alpha": "Airdrop, Testnet & Retroactive Alpha", "onchain-research-risk": "On-Chain Research, Tokenomics & Risk Hygiene", "market-cycle-mindset": "Market Cycle, Position Sizing & Capital Preservation"}, "cards": []}</script>
+  <script>
+    (function() {
+      const data = JSON.parse(document.getElementById("brain-data").textContent);
+      const statsBar = document.getElementById("stats-bar");
+      const pillsEl = document.getElementById("domain-pills");
+      const cardsRoot = document.getElementById("cards-root");
+      const searchBox = document.getElementById("search-box");
+      const hideFlagged = document.getElementById("hide-flagged");
+      let activeDomain = "all";
+
+      function esc(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      statsBar.innerHTML = [
+        `<span class="stat">Ingested Tweets: <strong>${data.stats.total_raw_tweets}</strong></span>`,
+        `<span class="stat">Threads: <strong>${data.stats.total_bundles}</strong></span>`,
+        `<span class="stat">Signal Cards: <strong>${data.stats.signal_cards}</strong></span>`,
+        `<span class="stat">Noise Filtered: <strong>${data.stats.noise_filtered}</strong></span>`
+      ].join("");
+
+      function renderPills() {
+        const domEntries = [["all", "Semua Domain"], ...Object.entries(data.domains)];
+        pillsEl.innerHTML = domEntries.map(([slug, label]) =>
+          `<button class="pill ${activeDomain === slug ? "active" : ""}" data-domain="${esc(slug)}">${esc(label)}</button>`
+        ).join("");
+        pillsEl.querySelectorAll("button").forEach(btn => {
+          btn.addEventListener("click", () => {
+            activeDomain = btn.getAttribute("data-domain");
+            renderPills();
+            renderCards();
+          });
+        });
+      }
+
+      function renderCards() {
+        const q = searchBox.value.trim().toLowerCase();
+        const filtered = data.cards.filter(c => {
+          if (activeDomain !== "all" && !(c.domains || []).includes(activeDomain)) return false;
+          if (hideFlagged.checked && (c.shariah_flags || []).length > 0) return false;
+          if (!q) return true;
+          const hay = [c.card_id, c.title, c.summary, c.short_excerpt, ...(c.key_takeaways || []), ...(c.domains || [])]
+            .join(" ").toLowerCase();
+          return hay.includes(q);
+        });
+
+        if (data.cards.length === 0) {
+          cardsRoot.innerHTML = `
+            <div class="empty">
+              <h3>Corpus Status: <code>${esc(data.stats.corpus_status)}</code></h3>
+              <p>Belum ada twit yang di-ingest di repo publik ini (<code>0</code> ingested tweets).
+              Jalankan Agent-Reach dari MacBook/Mac Mini ber-Chrome sesuai <code>docs/MACBOOK_AGENT_REACH_RUNBOOK.md</code>,
+              lalu jalankan <code>zksr-brain build</code> untuk menghasilkan Playbook Cards &amp; Evidence Matrix terdistilasi.</p>
+            </div>`;
+          return;
+        }
+        if (filtered.length === 0) {
+          cardsRoot.innerHTML = `<div class="empty">Tidak ada card yang cocok dengan filter saat ini.</div>`;
+          return;
+        }
+        cardsRoot.innerHTML = filtered.map(c => {
+          const domBadges = (c.domains || []).map(d => `<span class="badge ok">${esc(d)}</span>`).join("");
+          const flagBadges = (c.shariah_flags || []).map(f => `<span class="badge warn">${esc(f)}</span>`).join("");
+          const bullets = (c.key_takeaways || []).map(b => `<li>${esc(b)}</li>`).join("");
+          const links = (c.source_urls || []).slice(0, 3).map((u, i) => `<a href="${esc(u)}" target="_blank" rel="noopener">Source #${i+1}</a>`).join(" · ");
+          return `
+            <article class="card">
+              <div class="meta">${esc(c.card_id)} · ${esc((c.published_at || "").slice(0, 10))} · Signal: ${Number(c.signal_score || 0).toFixed(1)}/100</div>
+              <h2>${esc(c.title)}</h2>
+              <div>${domBadges}${flagBadges}</div>
+              <p>${esc(c.summary)}</p>
+              <div class="excerpt">${esc(c.short_excerpt)}</div>
+              <ul>${bullets}</ul>
+              <div class="meta">${esc(c.shariah_guidance)}</div>
+              <div class="meta">${links}</div>
+            </article>`;
+        }).join("");
+      }
+
+      searchBox.addEventListener("input", renderCards);
+      hideFlagged.addEventListener("change", renderCards);
+      renderPills();
+      renderCards();
+    })();
+  </script>
+</body>
+</html>

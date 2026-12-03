@@ -1,0 +1,43 @@
+{
+  "synthetic_fixture": true,
+  "code": 200,
+  "message": "OK",
+  "tweet": {
+    "id": "1000000000000000050",
+    "url": "https://x.com/sample_web3_builder/status/1000000000000000050",
+    "text": "https://t.co/synthetic123",
+    "created_at": "Tue Nov 10 07:30:00 +0000 2026",
+    "author": {
+      "screen_name": "sample_web3_builder",
+      "name": "Sample Web3 Builder"
+    },
+    "conversation_id": "1000000000000000050",
+    "likes": 210,
+    "retweets": 45,
+    "replies": 18,
+    "views": 12000,
+    "article": {
+      "title": "Playbook Testnet & Airdrop Halal Tanpa Sybil",
+      "content": {
+        "blocks": [
+          {
+            "type": "header-two",
+            "text": "Prinsip Wallet Compartmentalization"
+          },
+          {
+            "type": "unstyled",
+            "text": "Pisahkan cold wallet utama dari burner wallet khusus testnet dan retroactive airdrop dengan budget gas terukur maksimal 2% modal dingin."
+          },
+          {
+            "type": "atomic",
+            "text": ""
+          },
+          {
+            "type": "unstyled",
+            "text": "Hindari farm protokol berbasis utang berbunga dan selalu revoke token approval setelah klaim."
+          }
+        ]
+      }
+    }
+  }
+}

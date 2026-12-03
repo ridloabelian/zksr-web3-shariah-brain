@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "corpus_status": "awaiting_agent_reach_ingest",
+  "persona": {
+    "handle": "zksrzkshmr",
+    "user_id": "981599265918091264",
+    "location": "Sumedang, Jawa Barat",
+    "profile_url": "https://x.com/zksrzkshmr",
+    "ens_aliases": [
+      "zksrzkshmr.base.eth",
+      "zksr.eth"
+    ],
+    "snapshot_date": "2026-12-03",
+    "snapshot_tweet_count": 6442,
+    "snapshot_followers": 45493
+  },
+  "stats": {
+    "corpus_status": "awaiting_agent_reach_ingest",
+    "total_raw_tweets": 0,
+    "total_bundles": 0,
+    "signal_cards": 0,
+    "noise_filtered": 0,
+    "shariah_flagged_cards": 0,
+    "domain_counts": {
+      "shariah-screening": 0,
+      "defi-halal-yield": 0,
+      "arbitrage-execution": 0,
+      "airdrop-testnet-alpha": 0,
+      "onchain-research-risk": 0,
+      "market-cycle-mindset": 0
+    }
+  },
+  "cards": []
+}

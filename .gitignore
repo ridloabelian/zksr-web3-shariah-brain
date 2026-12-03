@@ -1,0 +1,25 @@
+# Raw ingested data, checkpoints, and local indexes (never commit to public repo)
+data/raw/
+data/checkpoints/
+data/index/
+*.jsonl
+*.sqlite
+*.sqlite3
+*.db
+
+# Secrets, environment files, cookies, and browser sessions
+.env
+.env.*
+*cookie*
+*session*
+
+# Python build and cache artifacts
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+build/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
