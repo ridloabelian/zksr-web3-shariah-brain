@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from zksr_brain.classifier import classify_all_threads, reconstruct_threads
-from zksr_brain.models import load_persona_config
+from zksr_brain.classifier import classify_all_threads, classify_thread, reconstruct_threads
+from zksr_brain.models import ThreadBundle, TweetRecord, load_persona_config
 from zksr_brain.parsers import (
     canonicalize_x_url,
     deduplicate_records,
@@ -145,10 +145,86 @@ class TestParsersAndClassifier(unittest.TestCase):
             self.assertIn("REVIEW_SHARIAH_LEVERAGE_DERIVATIVES", flagged_030.shariah_flags)
             self.assertIn("REVIEW_SHARIAH_RIBA_LENDING", flagged_030.shariah_flags)
 
+            # Conv ...001 is educational anti-riba -> negation-aware classifier must not false-flag it
+            self.assertEqual(thread_001.shariah_flags, [])
+
             for bundle in bundles:
                 self.assertTrue(math.isfinite(bundle.signal_score))
                 self.assertGreaterEqual(bundle.signal_score, 0.0)
                 self.assertLessEqual(bundle.signal_score, 100.0)
+
+    def test_quote_tweet_parsing_x_archive_and_negation_aware_shariah_flags(self) -> None:
+        fx_with_quote = {
+            "code": 200,
+            "message": "OK",
+            "tweet": {
+                "id": "888888888888",
+                "url": "https://x.com/sample_web3_builder/status/888888888888",
+                "text": "Spot DEX ujrah tanpa riba dan bebas leverage, fokus modal dingin.",
+                "created_at": "Wed Nov 11 10:00:00 +0000 2026",
+                "author": {"screen_name": "sample_web3_builder"},
+                "quote": {
+                    "id": "888888888800",
+                    "url": "https://x.com/other_user/status/888888888800?s=20",
+                    "text": "Spot fee vs lending yield breakdown",
+                    "author": {"screen_name": "other_user"},
+                },
+            },
+        }
+        fx_rec = parse_fxtwitter_payload(fx_with_quote, self.core_handle)
+        self.assertIsNotNone(fx_rec)
+        assert fx_rec is not None
+        self.assertEqual(fx_rec.quoted_text, "Spot fee vs lending yield breakdown")
+        self.assertEqual(fx_rec.quoted_url, "https://x.com/other_user/status/888888888800")
+
+        generic_with_quote = parse_generic_records(
+            {
+                "id": "888888888889",
+                "url": "https://x.com/sample_web3_builder/status/888888888889",
+                "author": "sample_web3_builder",
+                "text": "Hindari riba lending seperti borrow bunga tetap di Aave/Compound; fokus ke zero-riba, bebas leverage.",
+                "quoted_status": {
+                    "id_str": "888888888801",
+                    "screen_name": "someone",
+                    "full_text": "Quoted context here",
+                },
+            },
+            self.core_handle,
+        )
+        self.assertEqual(len(generic_with_quote), 1)
+        self.assertEqual(generic_with_quote[0].quoted_text, "Quoted context here")
+        self.assertEqual(generic_with_quote[0].quoted_url, "https://x.com/someone/status/888888888801")
+
+        # X Archive style payload ({"tweet": {...}} without author key)
+        archive_recs = parse_generic_records(
+            [
+                {
+                    "tweet": {
+                        "id_str": "888888888890",
+                        "full_text": "Spot arbitrage USDC dengan hitung gas dan slippage.",
+                        "created_at": "Thu Nov 12 12:00:00 +0000 2026",
+                        "favorite_count": "15",
+                    }
+                }
+            ],
+            self.core_handle,
+        )
+        self.assertEqual(len(archive_recs), 1)
+        self.assertTrue(archive_recs[0].is_core_author)
+        self.assertEqual(archive_recs[0].source_backend, "x-archive")
+        self.assertEqual(archive_recs[0].likes, 15)
+
+        bundle = classify_thread(
+            ThreadBundle(
+                conversation_id="888888888889",
+                root_tweet_id="888888888889",
+                root_url=generic_with_quote[0].url,
+                published_at="",
+                author_tweets=generic_with_quote,
+            ),
+            self.cfg,
+        )
+        self.assertEqual(bundle.shariah_flags, [])
 
 
 if __name__ == "__main__":

@@ -7,7 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from zksr_brain.collector import collect_urls_fxtwitter, collect_with_agent_reach, generate_date_windows
+from zksr_brain.collector import (
+    collect_urls_fxtwitter,
+    collect_with_agent_reach,
+    generate_date_windows,
+    sync_profile_fxtwitter,
+)
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
@@ -174,6 +179,112 @@ class TestCollector(unittest.TestCase):
             self.assertTrue(r2["ok"])
             self.assertEqual(r2["fetched"], 0)
             self.assertEqual(r2["skipped_existing"], 1)
+
+    def test_collect_urls_follow_parents_error_rejection_and_sync_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out_jsonl = root / "fx.jsonl"
+
+            responses = {
+                "https://api.fxtwitter.com/sample_web3_builder/status/300003": {
+                    "code": 200,
+                    "message": "OK",
+                    "tweet": {
+                        "id": "300003",
+                        "url": "https://x.com/sample_web3_builder/status/300003",
+                        "text": "3/ Hitung slippage",
+                        "replying_to": "sample_web3_builder",
+                        "replying_to_status": "300002",
+                        "author": {"screen_name": "sample_web3_builder"},
+                    },
+                },
+                "https://api.fxtwitter.com/sample_web3_builder/status/300002": {
+                    "code": 200,
+                    "message": "OK",
+                    "tweet": {
+                        "id": "300002",
+                        "url": "https://x.com/sample_web3_builder/status/300002",
+                        "text": "2/ Cek gas",
+                        "replying_to": "sample_web3_builder",
+                        "replying_to_status": "300001",
+                        "author": {"screen_name": "sample_web3_builder"},
+                    },
+                },
+                "https://api.fxtwitter.com/sample_web3_builder/status/300001": {
+                    "code": 200,
+                    "message": "OK",
+                    "tweet": {
+                        "id": "300001",
+                        "url": "https://x.com/sample_web3_builder/status/300001",
+                        "text": "1/ Spot arbitrase root",
+                        "author": {"screen_name": "sample_web3_builder"},
+                    },
+                },
+                "https://api.fxtwitter.com/sample_web3_builder/status/404040": {
+                    "code": 404,
+                    "message": "NOT_FOUND",
+                },
+            }
+
+            res = collect_urls_fxtwitter(
+                urls=[
+                    "https://x.com/sample_web3_builder/status/300003",
+                    "https://x.com/sample_web3_builder/status/300003?s=20",
+                    "https://x.com/sample_web3_builder/status/404040",
+                ],
+                out_jsonl=out_jsonl,
+                delay_seconds=0.0,
+                follow_parents=True,
+                fetcher=lambda url: responses[url],
+                sleeper=lambda _: None,
+            )
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["total_urls"], 2)
+            self.assertEqual(res["fetched"], 1)
+            self.assertEqual(res["parents_fetched"], 2)
+            self.assertEqual(len(res["errors"]), 1)
+            lines = out_jsonl.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 3)
+
+            # sync_profile_fxtwitter dry_run & write
+            cfg_copy = root / "persona.json"
+            cfg_copy.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "persona": {"handle": "sample_web3_builder", "snapshot_tweet_count": 10},
+                        "domains": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            dry = sync_profile_fxtwitter(handle="sample_web3_builder", config_path=cfg_copy, dry_run=True)
+            self.assertTrue(dry["ok"])
+            self.assertTrue(dry["dry_run"])
+
+            synced = sync_profile_fxtwitter(
+                handle="@sample_web3_builder",
+                config_path=cfg_copy,
+                fetcher=lambda _url: {
+                    "code": 200,
+                    "message": "OK",
+                    "user": {
+                        "id": "999",
+                        "screen_name": "sample_web3_builder",
+                        "url": "https://x.com/sample_web3_builder",
+                        "location": "Bandung",
+                        "description": "Web3 Shariah Builder",
+                        "tweets": 7000,
+                        "followers": 50000,
+                    },
+                },
+            )
+            self.assertTrue(synced["ok"])
+            updated = json.loads(cfg_copy.read_text(encoding="utf-8"))
+            self.assertEqual(updated["persona"]["snapshot_tweet_count"], 7000)
+            self.assertEqual(updated["persona"]["snapshot_followers"], 50000)
+            self.assertEqual(updated["persona"]["location"], "Bandung")
+            self.assertEqual(updated["persona"]["bio"], "Web3 Shariah Builder")
 
 
 if __name__ == "__main__":

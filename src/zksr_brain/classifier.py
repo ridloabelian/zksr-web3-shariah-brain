@@ -9,6 +9,7 @@ from typing import Any
 
 from zksr_brain.models import ThreadBundle, TweetRecord, ensure_finite
 from zksr_brain.parsers import canonicalize_x_url
+from zksr_brain.text_rules import compile_keyword_pattern, is_match_negated
 
 _URL_RE = re.compile(r"https?://\S+")
 _MENTION_RE = re.compile(r"@[A-Za-z0-9_]+")
@@ -16,12 +17,6 @@ _ACTIONABLE_MARKER_RE = re.compile(
     r"(?:\b\d+(?:\.\d+)?%|\$\d+|\b0x[a-fA-F0-9]{4,}\b|\bgas\b|\bslippage\b|\bfee tier\b|\bspread\b|\bapr\b|\bapy\b|\bfd[v]?\b)",
     re.IGNORECASE,
 )
-
-
-def _compile_keyword_pattern(keyword: str) -> re.Pattern[str]:
-    """Compile a case-insensitive boundary-aware pattern for exact keyword matching."""
-    escaped = re.escape(keyword.strip())
-    return re.compile(rf"(?<![a-z0-9]){escaped}(?![a-z0-9])", re.IGNORECASE)
 
 
 def _strip_urls_and_mentions(text: str) -> str:
@@ -105,16 +100,27 @@ def _match_domains(text: str, domains_cfg: dict[str, Any]) -> list[str]:
     matched: list[str] = []
     for slug, spec in domains_cfg.items():
         keywords = spec.get("keywords") or []
-        if any(_compile_keyword_pattern(kw).search(text) for kw in keywords if kw):
+        if any(compile_keyword_pattern(kw).search(text) for kw in keywords if kw):
             matched.append(slug)
     return sorted(matched)
 
 
 def _match_shariah_flags(text: str, triggers_cfg: dict[str, list[str]]) -> list[str]:
-    """Return sorted deterministic Shariah review flag codes triggered in `text`."""
+    """Return sorted deterministic Shariah review flag codes triggered by unnegated terms in `text`."""
     flags: list[str] = []
     for flag_code, keywords in triggers_cfg.items():
-        if any(_compile_keyword_pattern(kw).search(text) for kw in keywords if kw):
+        triggered = False
+        for kw in keywords:
+            if not kw:
+                continue
+            pat = compile_keyword_pattern(kw)
+            for match in pat.finditer(text):
+                if not is_match_negated(text, match.start(), allow_example_clause=True):
+                    triggered = True
+                    break
+            if triggered:
+                break
+        if triggered:
             flags.append(flag_code)
     return sorted(flags)
 
@@ -132,8 +138,6 @@ def classify_thread(bundle: ThreadBundle, persona_cfg: dict[str, Any]) -> Thread
 
     # Strictly attribute domains from core author tweets only (never attribute external reply chatter)
     domains = _match_domains(author_raw_text, domains_cfg)
-
-    # If author replied concisely to a specific Web3 question, inspect direct parent question ONLY if author is substantive
     has_article = any(t.has_article for t in bundle.author_tweets)
     min_chars = int(noise_cfg.get("min_substantive_chars", 40))
 
@@ -142,7 +146,7 @@ def classify_thread(bundle: ThreadBundle, persona_cfg: dict[str, Any]) -> Thread
         noise_flags.append("RT_WITHOUT_COMMENTARY")
 
     sports_kws = noise_cfg.get("sports_and_offtopic_keywords") or []
-    if not domains and any(_compile_keyword_pattern(kw).search(author_raw_text) for kw in sports_kws if kw):
+    if not domains and any(compile_keyword_pattern(kw).search(author_raw_text) for kw in sports_kws if kw):
         noise_flags.append("SPORTS_OR_OFFTOPIC_NOISE")
 
     bare_greetings = {str(g).strip().lower() for g in (noise_cfg.get("bare_greetings") or [])}

@@ -6,15 +6,11 @@ import json
 import math
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from zksr_brain.models import AuditReport, AuditRuleResult
 from zksr_brain.storage import search_brain
-
-_NEGATION_RE = re.compile(
-    r"(?:\btanpa|\bno|\bzero|\bnon|\bbukan|\bbebas|\banti|\bhindari|\bavoid|\bexclude)[-\s]+$",
-    re.IGNORECASE,
-)
+from zksr_brain.text_rules import find_unnegated_matches
 
 _RIBA_PATTERNS = [
     r"\baave\b",
@@ -107,30 +103,85 @@ _MEME_SPECULATION_PATTERNS = [
 
 _HIGH_ALLOC_PCT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
 
+_NON_ALLOC_PCT_CTX_RE = re.compile(
+    r"\b(?:apr|apy|yield|return|roi|fee|fees|slippage|spread|gas|unlock|vesting|float|"
+    r"circulating|supply|inflasi|inflation|drawdown|diskon|discount|tax|pajak|emisi|"
+    r"emission|tvl|volume|dominance|probabilitas|probability|win\s*rate|il|impermanent\s+loss)\b",
+    re.IGNORECASE,
+)
 
-def _find_unnegated_matches(text: str, patterns: list[str]) -> list[str]:
-    """Return pattern matches that are NOT immediately preceded by a negation marker."""
-    hits: list[str] = []
-    for pat in patterns:
-        for m in re.finditer(pat, text, flags=re.IGNORECASE):
-            prefix = text[max(0, m.start() - 28) : m.start()]
-            if _NEGATION_RE.search(prefix):
-                continue
-            token = m.group(0).strip()
-            if token.lower() not in {h.lower() for h in hits}:
-                hits.append(token)
-    return hits
+_ALLOC_PCT_CTX_RE = re.compile(
+    r"\b(?:alokasi|allocation|sizing|position|posisi|modal|capital|porto|portfolio|"
+    r"portofolio|saldo|balance|dana|ekuitas|equity|nav|aum|maks(?:imal)?|max|cap|"
+    r"uang\s+panas|hot\s+money|modal\s+dingin|cold\s+money|pakai|gunakan|taruh|masuk|"
+    r"deploy|invest|risk\s+cap)\b",
+    re.IGNORECASE,
+)
+
+_CLAUSE_SEP_LEFT_RE = re.compile(r"[,.;!?\n]")
+_CLAUSE_SEP_RIGHT_RE = re.compile(r"[,.;!?\n]")
 
 
 def _has_any(text: str, patterns: list[str]) -> list[str]:
     """Return matched tokens regardless of negation."""
     hits: list[str] = []
+    seen_lower: set[str] = set()
     for pat in patterns:
         for m in re.finditer(pat, text, flags=re.IGNORECASE):
             token = m.group(0).strip()
-            if token.lower() not in {h.lower() for h in hits}:
+            low = token.lower()
+            if low not in seen_lower:
+                seen_lower.add(low)
                 hits.append(token)
     return hits
+
+
+def _nearest_ctx_distance(left: str, right: str, pattern: re.Pattern[str]) -> float:
+    """Return minimum character distance from match edges to `pattern` in `left`/`right`."""
+    best = math.inf
+    for m in pattern.finditer(left):
+        dist = len(left) - m.end()
+        if dist < best:
+            best = dist
+    for m in pattern.finditer(right):
+        dist = m.start()
+        if dist < best:
+            best = dist
+    return best
+
+
+def _extract_allocation_percentages(text: str) -> tuple[list[float], list[float], bool]:
+    """Classify `%` literals into `(oversized_pcts, bounded_pcts, has_non_finite)` skipping APR/fee/unlock %."""
+    oversized: list[float] = []
+    bounded: list[float] = []
+    has_non_finite = False
+
+    for match in _HIGH_ALLOC_PCT_RE.finditer(text):
+        raw_left = text[max(0, match.start() - 28) : match.start()]
+        last_sep = None
+        for sep in _CLAUSE_SEP_LEFT_RE.finditer(raw_left):
+            last_sep = sep
+        left_ctx = raw_left[last_sep.end() :] if last_sep else raw_left
+
+        raw_right = text[match.end() : min(len(text), match.end() + 28)]
+        first_sep = _CLAUSE_SEP_RIGHT_RE.search(raw_right)
+        right_ctx = raw_right[: first_sep.start()] if first_sep else raw_right
+
+        dist_non_alloc = _nearest_ctx_distance(left_ctx, right_ctx, _NON_ALLOC_PCT_CTX_RE)
+        dist_alloc = _nearest_ctx_distance(left_ctx, right_ctx, _ALLOC_PCT_CTX_RE)
+
+        if math.isfinite(dist_non_alloc) and dist_non_alloc <= dist_alloc:
+            continue
+
+        val = float(match.group(1))
+        if not math.isfinite(val):
+            has_non_finite = True
+        elif val > 10.0:
+            oversized.append(val)
+        elif val > 0.0:
+            bounded.append(val)
+
+    return oversized, bounded, has_non_finite
 
 
 def _count_ingested_cards(db_path: Optional[Path], cards_json: Optional[Path]) -> int:
@@ -170,7 +221,7 @@ def audit_opportunity(
     rules: list[AuditRuleResult] = []
 
     # SH-01: Zero-Riba Lending / Borrowing Check
-    riba_hits = _find_unnegated_matches(text, _RIBA_PATTERNS)
+    riba_hits = find_unnegated_matches(text, _RIBA_PATTERNS)
     rules.append(
         AuditRuleResult(
             rule_id="SH-01",
@@ -184,11 +235,12 @@ def audit_opportunity(
                 else "No interest-bearing lending or borrowing triggers detected."
             ),
             matched_terms=riba_hits,
+            reference="AAOIFI SS No. 21 / DSN-MUI Fatwa No. 1/2004 (Zero Riba)",
         )
     )
 
     # SH-02: Zero-Leverage / Perpetuals / Margin Derivatives Check
-    lev_hits = _find_unnegated_matches(text, _LEVERAGE_PATTERNS)
+    lev_hits = find_unnegated_matches(text, _LEVERAGE_PATTERNS)
     rules.append(
         AuditRuleResult(
             rule_id="SH-02",
@@ -202,11 +254,12 @@ def audit_opportunity(
                 else "No leverage, margin, or perpetual derivative triggers detected."
             ),
             matched_terms=lev_hits,
+            reference="AAOIFI SS No. 20 / DSN-MUI (Zero Margin & Derivatives)",
         )
     )
 
     # SH-03: Zero-Maysir / Prediction Betting / Gambling Check
-    maysir_hits = _find_unnegated_matches(text, _MAYSIR_PATTERNS)
+    maysir_hits = find_unnegated_matches(text, _MAYSIR_PATTERNS)
     rules.append(
         AuditRuleResult(
             rule_id="SH-03",
@@ -220,13 +273,16 @@ def audit_opportunity(
                 else "No maysir, lottery, or prediction-betting triggers detected."
             ),
             matched_terms=maysir_hits,
+            reference="QS Al-Ma'idah:90 / DSN-MUI (Zero Maysir & Wagering)",
         )
     )
 
     # SH-04: Halal Yield Provenance (Ujrah / Musyarakah / Spot Fee) Check
-    opaque_hits = _find_unnegated_matches(text, _OPAQUE_YIELD_PATTERNS)
+    opaque_hits = find_unnegated_matches(text, _OPAQUE_YIELD_PATTERNS)
     halal_hits = _has_any(text, _HALAL_PROVENANCE_PATTERNS)
-    yield_claim = _has_any(text, [r"\byield\b", r"\bapy\b", r"\bapr\b", r"\bstaking\b", r"\bfarm(?:ing)?\b", r"\bcuan\b"])
+    yield_claim = _has_any(
+        text, [r"\byield\b", r"\bapy\b", r"\bapr\b", r"\bstaking\b", r"\bfarm(?:ing)?\b", r"\bcuan\b"]
+    )
     if opaque_hits:
         sh04_status = "FAIL"
         sh04_reason = f"Detected opaque or guaranteed-return yield claim: {', '.join(opaque_hits)}."
@@ -252,11 +308,12 @@ def audit_opportunity(
             severity="SHARIAH",
             reason=sh04_reason,
             matched_terms=sh04_terms,
+            reference="DSN-MUI Akad Ujrah & Musyarakah (Real Economic Provenance)",
         )
     )
 
     # SH-05: Token & Protocol Utility / Gharar Screening
-    meme_hits = _find_unnegated_matches(text, _MEME_SPECULATION_PATTERNS)
+    meme_hits = find_unnegated_matches(text, _MEME_SPECULATION_PATTERNS)
     screened_assets = _has_any(
         text,
         [r"\bbtc\b", r"\beth\b", r"\bweth\b", r"\busdc\b", r"\bpaxg\b", r"\bxaut\b", r"\bspot\b", r"\bdex\b", r"\brwa\b"],
@@ -282,11 +339,15 @@ def audit_opportunity(
             severity="SHARIAH",
             reason=sh05_reason,
             matched_terms=sh05_terms,
+            reference="AAOIFI / DSN-MUI Crypto Screening (Utility & Zero Gharar)",
         )
     )
 
     # RK-01: Net Edge After Gas, Bridge & Slippage Math
-    ignored_cost = _has_any(text, [r"\btanpa\s+hitung\s+gas\b", r"\babaikan\s+(?:gas|slippage|fee)\b", r"\bignore\s+(?:gas|slippage|fees?)\b"])
+    ignored_cost = find_unnegated_matches(
+        text,
+        [r"\btanpa\s+hitung\s+gas\b", r"\babaikan\s+(?:gas|slippage|fee)\b", r"\bignore\s+(?:gas|slippage|fees?)\b"],
+    )
     cost_markers = _has_any(text, [r"\bgas\b", r"\bfee\b", r"\bslippage\b", r"\bbiaya\b", r"\bspread\b", r"\bbreak[-\s]?even\b"])
     exec_intent = _has_any(text, [r"\bdex\b", r"\bswap\b", r"\barbitras[ei]\b", r"\barbitrage\b", r"\bbridge\b", r"\blp\b", r"\bpool\b"])
     if ignored_cost:
@@ -306,11 +367,14 @@ def audit_opportunity(
             severity="RISK",
             reason=rk01_reason,
             matched_terms=ignored_cost or cost_markers,
+            reference="Execution Microstructure (Net Edge After Gas, Bridge & Slippage)",
         )
     )
 
     # RK-02: Wallet Isolation & Approval Hygiene
-    bad_wallet = _has_any(text, [r"\bblind\s*sign\b", r"\bunlimited\s+approval\b", r"\bwallet\s+utama\b", r"\bmain\s+wallet\b"])
+    bad_wallet = find_unnegated_matches(
+        text, [r"\bblind\s*sign\b", r"\bunlimited\s+approval\b", r"\bwallet\s+utama\b", r"\bmain\s+wallet\b"]
+    )
     good_wallet = _has_any(
         text,
         [r"\bwallet\s+terpisah\b", r"\bisolated\s+wallet\b", r"\bburner\b", r"\bcold\s+wallet\b", r"\bmultisig\b", r"\brevoke\b", r"\bhardware\s+wallet\b"],
@@ -330,18 +394,18 @@ def audit_opportunity(
             severity="RISK",
             reason=rk02_reason,
             matched_terms=bad_wallet or good_wallet,
+            reference="On-Chain Security Hygiene (Burner Isolation & Capped Approvals)",
         )
     )
 
     # RK-03: Position Sizing & Capital Preservation
-    reckless_size = _has_any(text, [r"\ball[-\s]?in\b", r"\buang\s+panas\b", r"\bhot\s+money\b", r"\bpinjol\b"])
-    raw_pcts = [float(m.group(1)) for m in _HIGH_ALLOC_PCT_RE.finditer(text)]
-    non_finite_pcts = [p for p in raw_pcts if not math.isfinite(p)]
-    oversized_pcts = [p for p in raw_pcts if math.isfinite(p) and p > 10.0]
+    reckless_size = find_unnegated_matches(
+        text, [r"\ball[-\s]?in\b", r"\buang\s+panas\b", r"\bhot\s+money\b", r"\bpinjol\b"]
+    )
+    oversized_pcts, bounded_pcts, has_non_finite_pct = _extract_allocation_percentages(text)
     safe_size = _has_any(text, [r"\bmodal\s+dingin\b", r"\bcold\s+money\b", r"\bsizing\b", r"\bstop\s+loss\b", r"\brisk\s+cap\b"])
-    bounded_pcts = [p for p in raw_pcts if math.isfinite(p) and 0.0 < p <= 10.0]
 
-    if reckless_size or oversized_pcts or non_finite_pcts:
+    if reckless_size or oversized_pcts or has_non_finite_pct:
         rk03_status = "FAIL"
         rk03_reason = (
             "Violates position sizing / cold-money rule (all-in, hot money, non-finite %, or >10% single allocation)."
@@ -349,7 +413,7 @@ def audit_opportunity(
         rk03_terms = (
             list(reckless_size)
             + [f"{p:g}%" for p in oversized_pcts]
-            + (["non-finite%"] if non_finite_pcts else [])
+            + (["non-finite%"] if has_non_finite_pct else [])
         )
     elif safe_size or bounded_pcts:
         rk03_status = "PASS"
@@ -368,21 +432,41 @@ def audit_opportunity(
             severity="RISK",
             reason=rk03_reason,
             matched_terms=rk03_terms,
+            reference="Capital Preservation Policy (Cold Money & <=10% Position Cap)",
         )
     )
 
     # RK-04: Stablecoin Backing & Depeg Risk
-    algo_stable = _find_unnegated_matches(text, [r"\balgo\s+stable\b", r"\balgorithmic\s+stablecoin\b", r"\bunbacked\s+stable\b"])
-    backed_stable = _has_any(text, [r"\busdc\b", r"\bpaxg\b", r"\bxaut\b", r"\bpyusd\b", r"\bdepeg\b"])
+    algo_stable = find_unnegated_matches(
+        text, [r"\balgo\s+stable\b", r"\balgorithmic\s+stablecoin\b", r"\bunbacked\s+stable\b"]
+    )
+    backed_stable = _has_any(
+        text,
+        [
+            r"\busdc\b",
+            r"\bpaxg\b",
+            r"\bxaut\b",
+            r"\bpyusd\b",
+            r"\bmitigasi\s+depeg\b",
+            r"\bcek\s+depeg\b",
+            r"\bdepeg\s+(?:check|defense|contingency|mitigation)\b",
+            r"\baudited\s+reserve\b",
+        ],
+    )
     unverified_stable = _has_any(text, [r"\busdt\b", r"\bdai\b", r"\busde\b", r"\bstablecoin\b"])
+    depeg_warning = _has_any(text, [r"\bdepeg\b"])
     if algo_stable:
         rk04_status, rk04_reason = "FAIL", f"High-risk algorithmic/unbacked stablecoin detected: {', '.join(algo_stable)}."
+        rk04_terms = algo_stable
     elif backed_stable:
         rk04_status, rk04_reason = "PASS", f"Uses reserved/commodity-backed stable assets or depeg check ({', '.join(backed_stable)})."
-    elif unverified_stable:
+        rk04_terms = backed_stable
+    elif unverified_stable or depeg_warning:
         rk04_status, rk04_reason = "CAUTION", "Verify stablecoin reserve backing, blacklist risk, and depeg contingency."
+        rk04_terms = list(dict.fromkeys([*unverified_stable, *depeg_warning]))
     else:
         rk04_status, rk04_reason = "PASS", "No unbacked stablecoin risk triggered."
+        rk04_terms = []
     rules.append(
         AuditRuleResult(
             rule_id="RK-04",
@@ -391,7 +475,8 @@ def audit_opportunity(
             status=rk04_status,
             severity="RISK",
             reason=rk04_reason,
-            matched_terms=algo_stable or backed_stable or unverified_stable,
+            matched_terms=rk04_terms,
+            reference="Stablecoin Reserve & Depeg Contingency Standard",
         )
     )
 
@@ -416,12 +501,17 @@ def audit_opportunity(
             severity="RISK",
             reason=rk05_reason,
             matched_terms=dilution_risk or tokenomics_checked,
+            reference="Tokenomics Dilution & Unlock Schedule Check",
         )
     )
 
     # RK-06: Smart Contract Audit & Admin Key / Rug Risk
-    rug_risk = _find_unnegated_matches(text, [r"\bunaudited\b", r"\btanpa\s+audit\b", r"\bunverified\s+contract\b", r"\brug\b", r"\bhoneypot\b"])
-    audit_ok = _has_any(text, [r"\baudited\b", r"\baudit\b", r"\bmultisig\b", r"\btimelock\b", r"\bverified\s+contract\b", r"\bbasescan\b", r"\betherscan\b"])
+    rug_risk = find_unnegated_matches(
+        text, [r"\bunaudited\b", r"\btanpa\s+audit\b", r"\bunverified\s+contract\b", r"\brug\b", r"\bhoneypot\b"]
+    )
+    audit_ok = _has_any(
+        text, [r"\baudited\b", r"\baudit\b", r"\bmultisig\b", r"\btimelock\b", r"\bverified\s+contract\b", r"\bbasescan\b", r"\betherscan\b"]
+    )
     if rug_risk:
         rk06_status, rk06_reason = "FAIL", f"Smart contract security hazard flagged: {', '.join(rug_risk)}."
     elif audit_ok:
@@ -437,6 +527,7 @@ def audit_opportunity(
             severity="RISK",
             reason=rk06_reason,
             matched_terms=rug_risk or audit_ok,
+            reference="Smart Contract Audit, Multisig & Timelock Verification",
         )
     )
 
@@ -473,6 +564,7 @@ def audit_opportunity(
             severity="EVIDENCE",
             reason=ev_reason,
             matched_terms=[str(h["card_id"]) for h in hits],
+            reference="Playbook Evidence Grounding (FTS5 / Okapi BM25)",
         )
     )
 
@@ -493,3 +585,31 @@ def audit_opportunity(
         rules=rules,
         matched_cards=hits,
     )
+
+
+def format_audit_markdown(report: AuditReport) -> str:
+    """Format an AuditReport as a structured Markdown summary table."""
+    lines = [
+        "# 12-Rule Web3 Shariah & Risk Audit Report",
+        "",
+        f"- **Verdict:** `{report.verdict}`",
+        f"- **Evidence Status:** `{report.evidence_status}`",
+        f"- **Proposal:** {report.proposal}",
+        "",
+        "| Rule ID | Severity | Status | Rule | Assessment | Reference |",
+        "| :--- | :--- | :---: | :--- | :--- | :--- |",
+    ]
+    for rule in report.rules:
+        terms_note = f" (`{', '.join(rule.matched_terms)}`)" if rule.matched_terms else ""
+        reason_safe = f"{rule.reason}{terms_note}".replace("|", "\\|")
+        ref_safe = (rule.reference or "—").replace("|", "\\|")
+        lines.append(
+            f"| `{rule.rule_id}` | {rule.severity} | **{rule.status}** | {rule.name} | {reason_safe} | {ref_safe} |"
+        )
+    if report.matched_cards:
+        lines.extend(["", "## Matched Playbook Cards", ""])
+        for card in report.matched_cards:
+            lines.append(
+                f"- **{card.get('card_id')}** ({card.get('backend')}, score={card.get('score')}): {card.get('title')}"
+            )
+    return "\n".join(lines)

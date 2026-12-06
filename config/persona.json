@@ -9,9 +9,10 @@
       "zksrzkshmr.base.eth",
       "zksr.eth"
     ],
-    "snapshot_date": "2026-12-03",
-    "snapshot_tweet_count": 6442,
-    "snapshot_followers": 45493
+    "snapshot_date": "2026-12-06",
+    "snapshot_tweet_count": 6455,
+    "snapshot_followers": 45511,
+    "bio": "Crypto Indo-vidual | Gente De DeFi | Beginner Arbitrader | Gen-Sun3 | ᮞᮥᮙᮨᮓᮀ ᮜᮛᮀ | ᮄᮔ᮪ᮞᮥᮔ᮪ ᮙᮨᮓᮜ᮪ ᮄᮔ᮪ᮞᮥᮔ᮪ ᮙᮓᮍᮔ᮪"
   },
   "collection_defaults": {
     "window_days": 30,

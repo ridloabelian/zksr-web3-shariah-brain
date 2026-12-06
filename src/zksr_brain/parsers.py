@@ -136,6 +136,35 @@ def _merge_legacy_fields(raw: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _extract_quote_fields(raw_quote: Any) -> tuple[str, Optional[str]]:
+    """Extract normalized `(quoted_text, quoted_url)` from a nested quote payload if present."""
+    if not isinstance(raw_quote, dict):
+        return "", None
+    flat_q = _merge_legacy_fields(raw_quote)
+    q_url_raw = _pick_first(flat_q, "url", "link", "tweet_url")
+    q_tid = extract_tweet_id(_pick_first(flat_q, "tweet_id", "id_str", "rest_id", "id", "tweetId")) or extract_tweet_id(
+        q_url_raw
+    )
+    q_author = _normalize_handle(
+        _pick_first(
+            flat_q,
+            "author_handle",
+            "screen_name",
+            "username",
+            "userName",
+            "author",
+            "user",
+            "handle",
+        ),
+        q_url_raw,
+    )
+    q_text = str(
+        _pick_first(flat_q, "full_text", "fullText", "text", "content", "body", "note_text") or ""
+    ).strip()
+    q_url = canonicalize_x_url(q_url_raw, handle=q_author, tweet_id=q_tid) if (q_url_raw or q_tid) else None
+    return q_text, (q_url or None)
+
+
 def _build_record_from_raw(
     raw: dict[str, Any],
     *,
@@ -214,6 +243,9 @@ def _build_record_from_raw(
 
     canonical_url = canonicalize_x_url(url_raw, handle=author, tweet_id=tweet_id)
     is_core = bool(author and author.lower() == core_handle.strip().lstrip("@").lower())
+    quoted_text, quoted_url = _extract_quote_fields(
+        _pick_first(flat, "quote", "quoted_status", "quoted_tweet", "quotedTweet")
+    )
 
     return TweetRecord(
         tweet_id=tweet_id,
@@ -232,6 +264,8 @@ def _build_record_from_raw(
         replies=_safe_int(_pick_first(flat, "replies", "reply_count", "replyCount")),
         views=_safe_int(_pick_first(flat, "views", "view_count", "viewCount")),
         source_backend=source_backend,
+        quoted_text=quoted_text,
+        quoted_url=quoted_url,
     )
 
 
@@ -316,6 +350,7 @@ def parse_fxtwitter_payload(payload: dict[str, Any], core_handle: str) -> Option
         reply_user = reply_user.strip().lstrip("@") or None
     else:
         reply_user = None
+    quoted_text, quoted_url = _extract_quote_fields(tweet.get("quote"))
 
     return TweetRecord(
         tweet_id=tweet_id,
@@ -334,6 +369,8 @@ def parse_fxtwitter_payload(payload: dict[str, Any], core_handle: str) -> Option
         replies=_safe_int(tweet.get("replies")),
         views=_safe_int(tweet.get("views")),
         source_backend="fxtwitter",
+        quoted_text=quoted_text,
+        quoted_url=quoted_url,
     )
 
 
@@ -393,7 +430,22 @@ def parse_generic_records(obj: Any, core_handle: str) -> list[TweetRecord]:
         return parse_agent_reach_envelope(obj, core_handle)
 
     if isinstance(obj.get("tweet"), dict):
-        rec = parse_fxtwitter_payload(obj, core_handle)
+        tweet_obj = obj["tweet"]
+        is_fx = (
+            "code" in obj
+            or "author" in tweet_obj
+            or "article" in tweet_obj
+            or "replies" in tweet_obj
+        )
+        if is_fx:
+            rec = parse_fxtwitter_payload(obj, core_handle)
+        else:
+            rec = _build_record_from_raw(
+                tweet_obj,
+                core_handle=core_handle,
+                source_backend="x-archive",
+                fallback_author=core_handle,
+            )
         return [rec] if rec is not None else []
 
     if isinstance(obj.get("data"), list) and (

@@ -9,7 +9,7 @@
 | `corpus_status` | `awaiting_agent_reach_ingest` |
 | Target X Handle | `@zksrzkshmr` (User ID `981599265918091264`) |
 | Profile URL | https://x.com/zksrzkshmr |
-| Snapshot on X (`2026-12-03`) | `6,442` tweets · `45,493` followers |
+| Snapshot on X (`2026-12-06`) | `6,455` tweets · `45,511` followers |
 | Ingested Tweets in Local Build | `0` |
 | Reconstructed Thread Bundles | `0` |
 | Distilled Signal Cards | `0` |

@@ -46,6 +46,8 @@ class TweetRecord:
     replies: int = 0
     views: int = 0
     source_backend: str = "unknown"
+    quoted_text: str = ""
+    quoted_url: Optional[str] = None
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize record to a plain JSON-compatible dictionary."""
@@ -129,6 +131,7 @@ class AuditRuleResult:
     severity: str  # SHARIAH | RISK | EVIDENCE
     reason: str
     matched_terms: list[str] = field(default_factory=list)
+    reference: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize rule result to a plain dictionary."""

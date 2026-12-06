@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from zksr_brain.models import load_persona_config
 from zksr_brain.parsers import canonicalize_x_url, extract_tweet_id, parse_agent_reach_envelope
 
 _STOP_ERROR_CODES = frozenset(
@@ -354,7 +355,7 @@ def _default_fxtwitter_fetch(url: str, timeout: int = 20) -> dict[str, Any]:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "zksr-web3-shariah-brain/0.1.0 (+https://github.com/ridloabelian/zksr-web3-shariah-brain)",
+            "User-Agent": "zksr-web3-shariah-brain/0.2.0 (+https://github.com/ridloabelian/zksr-web3-shariah-brain)",
             "Accept": "application/json",
         },
     )
@@ -362,27 +363,48 @@ def _default_fxtwitter_fetch(url: str, timeout: int = 20) -> dict[str, Any]:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _is_valid_fxtwitter_tweet_payload(payload: Any) -> bool:
+    """Return True if an fxtwitter status payload contains code 200 and a `tweet` dict."""
+    if not isinstance(payload, dict):
+        return False
+    code = payload.get("code", 200)
+    return code == 200 and isinstance(payload.get("tweet"), dict)
+
+
 def collect_urls_fxtwitter(
     *,
-    urls_file: Path,
+    urls_file: Optional[Path] = None,
+    urls: Optional[list[str]] = None,
     out_jsonl: Path = Path("data/raw/fxtwitter_urls.jsonl"),
     delay_seconds: float = 1.0,
+    follow_parents: bool = False,
+    max_parent_depth: int = 10,
     dry_run: bool = False,
     fetcher: Callable[[str], dict[str, Any]] = _default_fxtwitter_fetch,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """Fetch individual public X status URLs or X Articles via `api.fxtwitter.com`."""
-    if not urls_file.exists():
+    if urls_file is None and not urls:
+        return {"ok": False, "exit_code": 1, "error": "Provide --urls-file or at least one --url."}
+    if urls_file is not None and not urls_file.exists():
         return {"ok": False, "exit_code": 1, "error": f"URLs file not found: {urls_file}"}
 
+    raw_lines: list[str] = []
+    if urls_file is not None:
+        raw_lines.extend(urls_file.read_text(encoding="utf-8").splitlines())
+    if urls:
+        raw_lines.extend(urls)
+
     targets: list[tuple[str, str]] = []
-    for raw_line in urls_file.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
+    seen_target_ids: set[str] = set()
+    for raw_line in raw_lines:
+        line = str(raw_line).strip()
         if not line or line.startswith("#"):
             continue
         tid = extract_tweet_id(line)
-        if not tid:
+        if not tid or tid in seen_target_ids:
             continue
+        seen_target_ids.add(tid)
         canonical = canonicalize_x_url(line, tweet_id=tid)
         api_url = canonical.replace("https://x.com/", "https://api.fxtwitter.com/", 1)
         targets.append((tid, api_url))
@@ -408,20 +430,75 @@ def collect_urls_fxtwitter(
             "dry_run": True,
             "total_urls": len(targets),
             "pending_urls": len(pending),
+            "follow_parents": follow_parents,
+            "max_parent_depth": max_parent_depth,
             "planned_api_urls": [url for _, url in pending],
         }
 
     fetched_count = 0
+    parents_fetched = 0
+    requests_made = 0
     errors: list[dict[str, str]] = []
-    for idx, (tid, api_url) in enumerate(pending):
-        if idx > 0 and delay_seconds > 0:
+    for tid, api_url in pending:
+        if requests_made > 0 and delay_seconds > 0:
             sleeper(delay_seconds)
         try:
             payload = fetcher(api_url)
-            _append_jsonl(out_jsonl, payload)
-            fetched_count += 1
+            requests_made += 1
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+            requests_made += 1
             errors.append({"tweet_id": tid, "api_url": api_url, "error": str(exc)})
+            continue
+
+        if not _is_valid_fxtwitter_tweet_payload(payload):
+            msg = str((payload or {}).get("message") if isinstance(payload, dict) else "Invalid fxtwitter response")
+            errors.append({"tweet_id": tid, "api_url": api_url, "error": msg})
+            continue
+
+        _append_jsonl(out_jsonl, payload)
+        already_fetched.add(tid)
+        fetched_count += 1
+
+        if follow_parents and max_parent_depth > 0:
+            curr_tweet = payload["tweet"]
+            depth = 0
+            while depth < max_parent_depth:
+                parent_id = extract_tweet_id(
+                    curr_tweet.get("replying_to_status") or curr_tweet.get("in_reply_to_status_id")
+                )
+                if not parent_id or parent_id in already_fetched:
+                    break
+                parent_handle_raw = curr_tweet.get("replying_to")
+                parent_handle = (
+                    parent_handle_raw.strip().lstrip("@")
+                    if isinstance(parent_handle_raw, str) and parent_handle_raw.strip()
+                    else "i"
+                )
+                parent_api_url = canonicalize_x_url(handle=parent_handle, tweet_id=parent_id).replace(
+                    "https://x.com/", "https://api.fxtwitter.com/", 1
+                )
+                if requests_made > 0 and delay_seconds > 0:
+                    sleeper(delay_seconds)
+                try:
+                    parent_payload = fetcher(parent_api_url)
+                    requests_made += 1
+                except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+                    requests_made += 1
+                    errors.append({"tweet_id": parent_id, "api_url": parent_api_url, "error": str(exc)})
+                    break
+                if not _is_valid_fxtwitter_tweet_payload(parent_payload):
+                    msg = str(
+                        (parent_payload or {}).get("message")
+                        if isinstance(parent_payload, dict)
+                        else "Invalid fxtwitter parent response"
+                    )
+                    errors.append({"tweet_id": parent_id, "api_url": parent_api_url, "error": msg})
+                    break
+                _append_jsonl(out_jsonl, parent_payload)
+                already_fetched.add(parent_id)
+                parents_fetched += 1
+                curr_tweet = parent_payload["tweet"]
+                depth += 1
 
     return {
         "ok": len(errors) == 0,
@@ -429,6 +506,79 @@ def collect_urls_fxtwitter(
         "total_urls": len(targets),
         "skipped_existing": len(targets) - len(pending),
         "fetched": fetched_count,
+        "parents_fetched": parents_fetched,
         "errors": errors,
         "out_jsonl": str(out_jsonl),
+    }
+
+
+def sync_profile_fxtwitter(
+    *,
+    handle: str = "zksrzkshmr",
+    config_path: Optional[Path] = None,
+    dry_run: bool = False,
+    fetcher: Callable[[str], dict[str, Any]] = _default_fxtwitter_fetch,
+) -> dict[str, Any]:
+    """Sync live public X profile snapshot counts into `config/persona.json` via `api.fxtwitter.com`."""
+    clean_handle = handle.strip().lstrip("@") or "zksrzkshmr"
+    cfg_path = config_path or (Path(__file__).resolve().parents[2] / "config" / "persona.json")
+    api_url = f"https://api.fxtwitter.com/{clean_handle}"
+
+    if dry_run:
+        return {
+            "ok": True,
+            "exit_code": 0,
+            "dry_run": True,
+            "handle": clean_handle,
+            "api_url": api_url,
+            "config_path": str(cfg_path),
+        }
+
+    try:
+        payload = fetcher(api_url)
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        return {"ok": False, "exit_code": 1, "api_url": api_url, "error": str(exc)}
+
+    if not isinstance(payload, dict) or payload.get("code") != 200 or not isinstance(payload.get("user"), dict):
+        return {
+            "ok": False,
+            "exit_code": 1,
+            "api_url": api_url,
+            "error": f"Unexpected fxtwitter profile payload for @{clean_handle}.",
+        }
+
+    user = payload["user"]
+    cfg = load_persona_config(cfg_path)
+    persona = dict(cfg.get("persona") or {})
+
+    persona["handle"] = str(user.get("screen_name") or clean_handle).strip().lstrip("@")
+    if user.get("id"):
+        persona["user_id"] = str(user["id"])
+    if user.get("url"):
+        persona["profile_url"] = canonicalize_x_url(str(user["url"]), handle=persona["handle"])
+    if isinstance(user.get("location"), str) and user["location"].strip():
+        persona["location"] = user["location"].strip()
+    if isinstance(user.get("description"), str) and user["description"].strip():
+        persona["bio"] = user["description"].strip()
+    persona["snapshot_date"] = dt.datetime.now(dt.timezone.utc).date().isoformat()
+    if user.get("tweets") is not None:
+        persona["snapshot_tweet_count"] = int(user["tweets"])
+    if user.get("followers") is not None:
+        persona["snapshot_followers"] = int(user["followers"])
+
+    cfg["persona"] = persona
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = cfg_path.with_suffix(".tmp")
+    with tmp_path.open("w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+    tmp_path.replace(cfg_path)
+
+    return {
+        "ok": True,
+        "exit_code": 0,
+        "dry_run": False,
+        "api_url": api_url,
+        "config_path": str(cfg_path),
+        "persona": persona,
     }

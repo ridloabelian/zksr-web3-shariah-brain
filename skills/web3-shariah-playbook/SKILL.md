@@ -33,6 +33,7 @@ Always run the 12-rule deterministic auditor before recommending capital deploym
 
 ```bash
 zksr-brain audit-opportunity "<proposal text with asset, yield mechanism, gas/slippage, wallet setup, and allocation %>" --json
+zksr-brain audit-opportunity --proposal-file plan.txt --format markdown
 ```
 
 Interpretation:
@@ -43,16 +44,19 @@ Interpretation:
 
 ### 3. Update & Verify After Workstation Ingest
 
-After collecting tweets on a Chrome-equipped MacBook/Mac Mini:
+Inspect repository status, sync live profile snapshot counts, or collect tweets on a Chrome-equipped MacBook/Mac Mini:
 
 ```bash
-zksr-brain collect-reach --handle zksrzkshmr --since 2026-01-01 --until 2026-12-04 --window-days 30 --dry-run
+zksr-brain status --json
+zksr-brain sync-profile --handle zksrzkshmr
+zksr-brain collect-reach --handle zksrzkshmr --since 2026-01-01 --until 2026-12-06 --window-days 30 --dry-run
 zksr-brain build --raw-dir data/raw --out-dir playbook --db data/index/brain.sqlite --portal docs/index.html
 zksr-brain hygiene-check --repo .
 ```
 
-To fetch individual public X status URLs or X Articles via `api.fxtwitter.com`:
+To fetch individual public X status URLs or X Articles (and optionally chase parent threads) via `api.fxtwitter.com`:
 
 ```bash
-zksr-brain collect-urls --urls-file data/raw/curated_urls.txt --out data/raw/fxtwitter_urls.jsonl
+zksr-brain collect-urls --urls-file data/raw/curated_urls.txt --out data/raw/fxtwitter_urls.jsonl --follow-parents
+zksr-brain collect-urls --url "https://x.com/zksrzkshmr/status/<id>" --follow-parents
 ```

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zksr-web3-shariah-brain"
-version = "0.1.0"
+version = "0.2.0"
 description = "Distilled Web3 Shariah Second Brain, Agent-Reach X thread pipeline, FTS5/BM25 search & 12-rule Sharia opportunity auditor (inspired by @zksrzkshmr)."
 readme = "README.md"
 requires-python = ">=3.10"

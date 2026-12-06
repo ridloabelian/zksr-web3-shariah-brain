@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from zksr_brain.auditor import audit_opportunity
+from zksr_brain.auditor import audit_opportunity, format_audit_markdown
 from zksr_brain.classifier import classify_all_threads, reconstruct_threads
 from zksr_brain.distiller import distill_bundles, write_playbook_artifacts
 from zksr_brain.models import PlaybookCard, load_persona_config
@@ -74,6 +74,10 @@ class TestStorageDistillerAuditor(unittest.TestCase):
             html_txt = portal.read_text(encoding="utf-8")
             self.assertNotIn("<script>alert(1)</script>", html_txt)
             self.assertIn("<\\/script>", html_txt)
+            self.assertIn("audit-proposal", html_txt)
+            self.assertIn("12-Rule", html_txt)
+            self.assertNotIn("<script src=", html_txt.lower())
+            self.assertNotIn('<link rel="stylesheet" href=', html_txt.lower())
 
     def test_end_to_end_pipeline_fts5_bm25_and_auditor(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -280,6 +284,98 @@ class TestStorageDistillerAuditor(unittest.TestCase):
                 limit=5,
             )
             self.assertEqual(no_silent_fb, [])
+
+    def test_v020_compound_negation_apr_vs_allocation_depeg_markdown_and_article_bullets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            missing_db = root / "missing.sqlite"
+            missing_json = root / "missing.json"
+
+            # 1. Compound negation across lists + RK-02 negation + RK-03 APR vs allocation %
+            rep_halal = audit_opportunity(
+                "Spot DEX LP fee ujrah 15% APR pada pasangan USDC/PAXG, zero riba dan leverage, "
+                "tanpa bunga, leverage, atau judi, jangan pakai leverage 5x, "
+                "hindari blind sign dan unlimited approval, pakai wallet terpisah, "
+                "audited multisig, hitung gas dan slippage, alokasi 5% modal dingin, bukan uang panas",
+                db_path=missing_db,
+                cards_json=missing_json,
+            )
+            r_halal = {r.rule_id: r for r in rep_halal.rules}
+            self.assertEqual(r_halal["SH-01"].status, "PASS")
+            self.assertEqual(r_halal["SH-02"].status, "PASS")
+            self.assertEqual(r_halal["SH-03"].status, "PASS")
+            self.assertEqual(r_halal["RK-02"].status, "PASS")
+            self.assertEqual(r_halal["RK-03"].status, "PASS")
+            self.assertNotIn("15%", r_halal["RK-03"].matched_terms)
+            self.assertIn("5%", r_halal["RK-03"].matched_terms)
+
+            # 2. Anti-over-negation: "Tanpa hitung gas, pakai leverage 5x" MUST FAIL RK-01 and SH-02
+            rep_over = audit_opportunity(
+                "Tanpa hitung gas, pakai leverage 5x pada USDC",
+                db_path=missing_db,
+                cards_json=missing_json,
+            )
+            r_over = {r.rule_id: r for r in rep_over.rules}
+            self.assertEqual(r_over["SH-02"].status, "FAIL")
+            self.assertEqual(r_over["RK-01"].status, "FAIL")
+            self.assertEqual(rep_over.verdict, "FAIL_SHARIAH")
+
+            # 3. Contrast conjunction ends prior negation
+            rep_contrast = audit_opportunity(
+                "Tanpa bunga, tapi pakai leverage 5x di spot",
+                db_path=missing_db,
+                cards_json=missing_json,
+            )
+            r_contrast = {r.rule_id: r for r in rep_contrast.rules}
+            self.assertEqual(r_contrast["SH-01"].status, "PASS")
+            self.assertEqual(r_contrast["SH-02"].status, "FAIL")
+
+            # 4. Tokenomics unlock % vs allocation %
+            rep_unlock = audit_opportunity(
+                "Proyek audited dengan unlock 30% tiap kuartal, spot DEX ujrah ETH, hitung gas, wallet terpisah, alokasi 8% modal dingin",
+                db_path=missing_db,
+                cards_json=missing_json,
+            )
+            r_unlock = {r.rule_id: r for r in rep_unlock.rules}
+            self.assertEqual(r_unlock["RK-03"].status, "PASS")
+
+            # 5. RK-04 raw "risiko depeg" -> CAUTION vs "USDC dengan mitigasi depeg" -> PASS
+            rep_depeg_warn = audit_opportunity(
+                "Staking token dengan risiko depeg besar",
+                db_path=missing_db,
+                cards_json=missing_json,
+            )
+            self.assertEqual({r.rule_id: r for r in rep_depeg_warn.rules}["RK-04"].status, "CAUTION")
+
+            rep_depeg_ok = audit_opportunity(
+                "Spot DEX LP USDC dengan mitigasi depeg dan audited multisig",
+                db_path=missing_db,
+                cards_json=missing_json,
+            )
+            self.assertEqual({r.rule_id: r for r in rep_depeg_ok.rules}["RK-04"].status, "PASS")
+
+            # 6. Markdown formatting includes verdict, table, and rule references
+            md = format_audit_markdown(rep_halal)
+            self.assertIn("- **Verdict:**", md)
+            self.assertIn("| `SH-01` |", md)
+            self.assertIn("AAOIFI SS No. 21", md)
+
+            # 7. X Article multi-section takeaway extraction
+            raw_dir = root / "raw"
+            raw_dir.mkdir(parents=True)
+            (raw_dir / "fxtwitter_article.json").write_text(
+                (FIXTURES_DIR / "fxtwitter_article.json").read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            recs = load_raw_directory(raw_dir, self.core_handle)
+            bundles = classify_all_threads(reconstruct_threads(recs, self.core_handle), self.cfg)
+            cards = distill_bundles(bundles, self.core_handle, self.cfg)
+            self.assertEqual(len(cards), 1)
+            self.assertLessEqual(len(cards[0].short_excerpt), 160)
+            author_bullets = [b for b in cards[0].key_takeaways if b.startswith("Author thesis:")]
+            self.assertGreaterEqual(len(author_bullets), 2)
+            self.assertTrue(any("Wallet Compartmentalization" in b for b in author_bullets))
+            self.assertTrue(any("revoke token approval" in b for b in author_bullets))
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 # zksr-web3-shariah-brain
 
-> Distilled Web3 Shariah Second Brain, Agent-Reach X thread reconstruction pipeline, offline FTS5/BM25 search engine, and 12-rule Shariah opportunity auditor — inspired by [`@zksrzkshmr`](https://x.com/zksrzkshmr).
+> Distilled Web3 Shariah Second Brain, Agent-Reach X thread reconstruction pipeline, offline FTS5/BM25 search engine, and interactive 12-rule Shariah opportunity auditor (`v0.2.0`) — inspired by [`@zksrzkshmr`](https://x.com/zksrzkshmr).
 
 [![CI](https://github.com/ridloabelian/zksr-web3-shariah-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/ridloabelian/zksr-web3-shariah-brain/actions/workflows/ci.yml)
+[![Live Portal](https://img.shields.io/badge/Portal-GitHub_Pages-10b981.svg)](https://ridloabelian.github.io/zksr-web3-shariah-brain/)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Zero Deps](https://img.shields.io/badge/Runtime_Deps-0_(Stdlib_Only)-emerald.svg)](#architecture)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
@@ -11,9 +12,10 @@
 
 ## Corpus Status (Transparent Disclosure)
 
-- **Target Persona:** `@zksrzkshmr` (X User ID `981599265918091264`, Sumedang, Jawa Barat; ENS: `zksrzkshmr.base.eth` / `zksr.eth`; snapshot on `2026-12-03`: `6,442` tweets, `45,493` followers).
+- **Target Persona:** `@zksrzkshmr` (X User ID `981599265918091264`, Sumedang, Jawa Barat; ENS: `zksrzkshmr.base.eth` / `zksr.eth`; verified live snapshot on `2026-12-06`: `6,455` tweets, `45,511` followers).
 - **Current Public Repo Status:** `awaiting_agent_reach_ingest` (`0` ingested tweets).
-- Because X timelines require an authenticated browser session, this repository intentionally ships **zero fabricated tweets or quotes**. Run [the MacBook Agent-Reach Runbook](./docs/MACBOOK_AGENT_REACH_RUNBOOK.md) on a workstation with Chrome to collect and distill live threads safely.
+- **Interactive Web Portal & Auditor:** [`https://ridloabelian.github.io/zksr-web3-shariah-brain/`](https://ridloabelian.github.io/zksr-web3-shariah-brain/) (served from `docs/index.html` with zero external CDN — includes the **12-Rule Shariah & Risk Auditor** ready to run offline in-browser).
+- Because X timelines require an authenticated browser session, this repository intentionally ships **zero fabricated tweets or quotes**. Run [the MacBook Agent-Reach Runbook](./docs/MACBOOK_AGENT_REACH_RUNBOOK.md) on a workstation with Chrome, or collect curated public X status URLs (`--follow-parents`) via `api.fxtwitter.com` (`Rp 0`).
 
 ---
 
@@ -76,17 +78,26 @@ flowchart LR
 ## Quickstart (Zero Runtime Dependencies, Python 3.10+)
 
 ```bash
-# Preview Agent-Reach collection windows without executing anything
-PYTHONPATH=src python3 -m zksr_brain collect-reach --handle zksrzkshmr --since 2026-01-01 --until 2026-12-03 --window-days 30 --dry-run
+# Inspect corpus, checkpoint, FTS5 index & hygiene readiness
+PYTHONPATH=src python3 -m zksr_brain status --json
 
-# Build distilled playbooks, local FTS5 database, and offline HTML portal
+# Sync public X profile snapshot counts via api.fxtwitter.com (Rp 0, no login)
+PYTHONPATH=src python3 -m zksr_brain sync-profile --handle zksrzkshmr
+
+# Preview Agent-Reach collection windows without executing anything
+PYTHONPATH=src python3 -m zksr_brain collect-reach --handle zksrzkshmr --since 2026-01-01 --until 2026-12-06 --window-days 30 --dry-run
+
+# Collect individual public X status URLs / Articles and chase parent reply chains (Rp 0)
+PYTHONPATH=src python3 -m zksr_brain collect-urls --url "https://x.com/zksrzkshmr/status/<id>" --follow-parents
+
+# Build distilled playbooks, local FTS5 database, and interactive offline HTML portal
 PYTHONPATH=src python3 -m zksr_brain build --raw-dir data/raw --out-dir playbook --db data/index/brain.sqlite --portal docs/index.html --allow-empty
 
 # Search PlaybookCards (uses FTS5 locally, or Okapi BM25 fallback over playbook/cards.json)
 PYTHONPATH=src python3 -m zksr_brain search "spot dex ujrah"
 
-# Run the 12-rule Shariah & risk pre-execution audit
-PYTHONPATH=src python3 -m zksr_brain audit-opportunity "Deposit USDC ke pool lending Aave lalu pinjam ETH dengan leverage 5x"
+# Run the 12-rule Shariah & risk pre-execution audit (text, json, or markdown)
+PYTHONPATH=src python3 -m zksr_brain audit-opportunity "Deposit USDC ke pool lending Aave lalu pinjam ETH dengan leverage 5x" --format markdown
 
 # Verify public repository hygiene (no raw dumps, cookies, secrets, or >160 char excerpts)
 PYTHONPATH=src python3 -m zksr_brain hygiene-check --repo .

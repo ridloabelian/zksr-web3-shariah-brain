@@ -68,10 +68,11 @@ zksr-brain collect-reach \
 
 ### Optional Supplement: Curated Public X Status / X Article URLs (`Rp 0`, No Login)
 
-For specific high-value thread URLs or long-form X Articles, create a plain list (e.g. `data/raw/curated_urls.txt`, one URL per line) and run:
+For specific high-value thread URLs or long-form X Articles, either create a plain list (`data/raw/curated_urls.txt`, one URL per line) or pass `--url` directly, and optionally enable `--follow-parents` to fetch parent tweets in reply chains automatically:
 
 ```bash
-zksr-brain collect-urls --urls-file data/raw/curated_urls.txt --out data/raw/fxtwitter_urls.jsonl
+zksr-brain collect-urls --urls-file data/raw/curated_urls.txt --out data/raw/fxtwitter_urls.jsonl --follow-parents
+zksr-brain collect-urls --url "https://x.com/zksrzkshmr/status/<id>" --follow-parents --max-parent-depth 10
 ```
 
 ---
@@ -97,9 +98,10 @@ zksr-brain audit-opportunity "Spot DEX LP fee ujrah USDC/PAXG setelah hitung gas
 
 ## 5. Hygiene Gate & Public Git Push
 
-Before staging or pushing **anything**, verify that raw archives, cookies, SQLite databases, and oversized excerpts are excluded:
+Before staging or pushing **anything**, inspect status and verify that raw archives, cookies, SQLite databases, and oversized excerpts are excluded:
 
 ```bash
+zksr-brain status --json
 zksr-brain hygiene-check --repo .
 git status
 ```
